@@ -1,0 +1,176 @@
+---
+title: 'Temporal 持久执行是什么：Workflow、Activity 与 Replay'
+date: '2026-11-28'
+tags: ['AI Agent', '软件架构', 'Temporal', 'Durable Execution', 'Workflow']
+draft: false
+summary: 'Temporal 通过确定性的 Workflow 逻辑、Activity 与持久化 Event History，使长任务能在 Worker 中断后重建状态并继续推进。本文解释 Workflow、Command、Event、Activity 和 Replay 的关系，并说明恢复不等于外部副作用恰好发生一次。'
+images: ['/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a href="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg" alt="蓝色执行线在记录卡片之间中断，随后由青色线条接续" width="1536" height="1024" /></a>
+  <figcaption className="w-full text-center">
+    从已记下的进度接着走（GPT Image 2 生成）。
+  </figcaption>
+</figure>
+
+一个 Agent 收到工单后，先整理信息，再等负责人确认，最后调用工单系统创建记录。假设负责人隔了几小时才回复，而处理中间的 Worker 已经重启：下一位接手的 Worker 怎么知道前面走到哪一步？它又怎么避免把已经创建的工单再建一次？
+
+Temporal 的核心答案是：**用 Workflow 描述流程，用 Activity 执行外部动作，把流程推进中的事件写入 Event History；需要恢复时，再用 Workflow 代码重放历史，重建执行状态。** 这里的“重放”不是恢复某个进程的内存快照，也不是把所有外部动作重新做一遍。
+
+这篇文章聚焦 Temporal 的概念模型，不是安装教程，也没有运行本地实验。
+
+读这篇可以先抓住金字塔顶端的结论，再逐层往下看：**Temporal 通过 Workflow、Event History 和 Replay 重建流程状态。** 中间两层分别是执行角色与运行记录，底层再看 Replay 和 Activity retry 的区别，以及外部副作用由谁负责。这个金字塔描述的是文章从结论到机制的讲解顺序，不是 Temporal 的系统架构图。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-28-temporal-durable-execution-concepts/reading-pyramid.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/reading-pyramid.png" alt="Temporal 文章金字塔阅读路线：顶层结论、中层执行对象与事件记录、底层 Replay 和 Activity 重试边界" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：先记住结论，再认对象、顺流程，最后核对恢复边界。金字塔表示阅读顺序，不表示 Temporal 内部组件分层。</figcaption>
+</figure>
+
+如果只想先建立整体印象，读引言和图 1；想弄清事件如何推进流程，从第 1 至 3 节顺着读；正在设计重试策略，可重点看第 4、5 节。
+
+## 1. 先分清：Workflow 有代码，也有一次次运行实例
+
+在日常交流里，“Workflow”有时指流程代码，有时指一次正在运行的流程。Temporal 的文档把它们区分为几类：
+
+| 名词 | 含义 | 放到工单例子里 |
+| --- | --- | --- |
+| **Workflow Definition** | 用某种语言和 Temporal SDK 编写的流程定义代码 | “收集工单信息 → 等待负责人确认 → 创建工单”的流程逻辑 |
+| **Workflow Type** | 映射到 Workflow Definition 的名称 | 注册给 Worker 的流程类型名 |
+| **Workflow Execution** | 一次实际运行的流程实例 | 为某个具体反馈创建的一次工单流程 |
+| **Worker** | 轮询任务队列并执行 Workflow 或 Activity 代码的应用进程 | 负责推进流程或调用工单服务的工作进程 |
+| **Activity** | Workflow 调度的一项具体动作，通常用于外部 I/O | 查询工单、调用建单 API，或调用模型服务 |
+| **Event History** | Temporal Service 为一次 Workflow Execution 持久记录的有序事件历史 | 启动、Activity 调度与完成、定时器、外部消息等记录 |
+
+Workflow Definition 是程序写下的“怎么走”；Workflow Execution 是这段程序的一次运行。一个定义可以被启动多次，每次运行有自己的执行标识和历史。Workflow 的状态可以是业务代码中的普通变量，但它们必须能在重放过程中由输入和历史重新构造出来。
+
+Worker 则是执行代码的进程，不是流程状态的唯一居所。Worker 退出后，Temporal 可以再次调度 Workflow Task，由可用的 Worker 继续处理。Worker 可能缓存近期处理过的 Workflow 状态来减少重复重放，但缓存是性能优化；恢复模型依赖的是持久化的 Event History。
+
+## 2. 从一次 Activity 调用，看 Command 和 Event
+
+Workflow 代码不是直接在 Temporal Service 里运行。Worker 获取 Workflow Task 后，执行 Workflow Definition。代码调用 Temporal SDK 的 Workflow API，例如“安排一个 Activity”或“启动一个 Timer”，SDK 会据此生成一个 **Command**：Worker 对 Temporal Service 提出的动作请求。
+
+Temporal Service 接收 Command 后执行相应的调度，并把进展写成 **Event**。这些事件按顺序组成该次 Workflow Execution 的 Event History。换句话说，Command 表达“希望服务做什么”，Event 记录“服务接受并推进了什么”。
+
+以创建工单为例，概念上的顺序可以写成：
+
+1. 客户端启动一个 Workflow Execution，服务记录流程已启动。
+2. Workflow Worker 处理 Workflow Task，运行 Workflow 逻辑并生成“安排创建工单 Activity”的 Command。
+3. Temporal Service 记录 Activity 已调度，并把 Activity Task 放入对应的 Task Queue。
+4. Activity Worker 调用工单服务。服务返回后，Worker 向 Temporal Service 报告 Activity 结果，相关事件被追加到 Event History。
+5. Workflow 收到 Activity 结果，决定继续等待审批、安排下一步，或完成流程。
+
+Activity 的关键特点是它在 Workflow 的确定性重放路径之外执行。它可以访问网络、数据库、文件系统或模型 API；而 Workflow 本身负责组织步骤、保存可恢复的流程状态，并决定下一步该发出什么请求。Temporal 官方也建议将外部 I/O 放在 Activity 中，而不是直接放进 Workflow 逻辑。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-28-temporal-durable-execution-concepts/replay-flow.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/replay-flow.png" alt="Temporal 中 Workflow Worker 产生 Command、服务持久化 Event History、Activity Worker 执行外部动作，以及恢复时重放历史的概念示意" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：Workflow Worker 发出 Command，Temporal Service 记录进展并调度 Activity；恢复时再用 History 重建 Workflow 状态。概念示意，非运行截图。</figcaption>
+</figure>
+
+## 3. Replay：重新运行 Workflow 逻辑，不是重做所有工作
+
+当 Workflow Execution 需要继续推进时，Worker 会处理新的 Workflow Task。为重建状态，Workflow 代码会按既有 Event History 重放：代码从流程定义开始执行，历史中的已发生事件为它提供先前步骤的结果。Worker 将代码此时生成的 Commands 与历史中的事件顺序对齐；历史已经覆盖的部分被消费后，执行才抵达新的进度点并产生新的 Commands。
+
+因此，Replay 中确实会再次执行 Workflow 代码，但这不等于再次调用已完成的 Activity。若“查询负责人”Activity 已完成并把结果写入 History，Workflow 重放时会读回这个已记录结果，继续按它做决定；不会仅因为 Worker 重启就再查询一遍。定时器等由 Temporal SDK 管理的步骤也通过历史和 SDK 语义恢复，不要求原 Worker 一直留在内存中等候。
+
+这套机制要求 Workflow 逻辑具有确定性：给定相同输入和既有历史，它需要产生与历史相容的 Workflow API 调用序列。比如系统墙钟、随机分支、直接网络请求都可能令重放走出不同路径；外部调用放入 Activity，时间和其他需要可重放的值则使用相应 SDK 提供的机制。若新版 Workflow 代码让仍在运行的执行实例产生不同的 Command 顺序，历史就可能无法与新代码对齐，因此 Workflow 代码演进需要考虑版本兼容。
+
+可以把 Replay 想成“按旧账本重新走流程”，但不要把它想成“把整段应用代码无差别重跑”。它重跑的是用于重建流程状态的 Workflow 逻辑；已记录的 Activity 结果来自历史。只有当流程走到尚未完成的新步骤时，才会安排新的工作。
+
+## 4. Activity 重试，与 Workflow Replay 是两回事
+
+读 Temporal 文档时，最容易误解的地方之一，是把“Activity 在 Replay 中不重跑”扩大成“外部动作只会执行一次”。这两句话说的不是同一件事。
+
+- **Workflow Replay**：Worker 重放 Workflow 逻辑，按 Event History 重建状态。已完成的 Activity 结果从 History 读取，不会因此重新执行。
+- **Activity retry**：Activity attempt 失败、超时，或完成结果没有被 Temporal Service 记录时，服务可能按 Retry Policy 再派发一次 Activity Task。新的 attempt 会再次运行 Activity 代码；某些情况下，前一个 attempt 已经对外产生部分效果。
+
+想象建单 Activity 调用了工单服务。服务成功写入工单，但 Activity Worker 在向 Temporal Service 报告完成前崩溃。对流程历史而言，Activity 尚未记为完成；按重试策略，Temporal 可能再次派发它。于是工单系统可能收到重复创建请求。Temporal 能管理 Activity 的调度、超时和重试，却不能替任意第三方 API 自动加上业务幂等语义。
+
+因此官方建议有写入副作用的 Activity 尽量设计成幂等。常见做法是由业务系统支持稳定的幂等键或唯一业务标识，并在重复请求到达时按接口约定去重。关键在于：**幂等由被调用的服务及其数据约束落实，不是 Workflow 变量里有个 ID 就自然成立。** 如果外部接口没有可靠查询或幂等能力，结果未知时就要先核实或转人工，而不是把“流程可以恢复”理解成“可以盲目重试”。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-28-temporal-durable-execution-concepts/replay-vs-retry.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/replay-vs-retry.png" alt="Temporal 中已完成 Activity 在 Workflow Replay 时复用历史结果，而未报告完成的 Activity 可能被重试并再次调用外部系统的时序对照" /></a>
+  <figcaption className="w-full text-center" align="center">图 3：已记录完成的 Activity 结果会在 Replay 时复用；若外部写入已成功、完成事件却未记录，重试可能再次触达外部服务。</figcaption>
+</figure>
+
+| 问题 | Temporal 模型能提供什么 | 应用还要处理什么 |
+| --- | --- | --- |
+| Worker 中断后流程状态怎么办？ | 通过 Event History 和 Replay 重建 Workflow 状态 | 保持 Workflow 代码与正在运行的历史兼容 |
+| 如何等待一段时间或外部确认？ | Workflow 可等待 Timer，也可接收 Signal 等消息 | 定义谁有权发确认、确认内容如何校验 |
+| Activity 失败后怎么办？ | 按 Retry Policy 调度后续 attempt，并记录进展 | 让外部写入可安全重试，或能查询并核对结果 |
+| 业务目标是否完成？ | History 显示流程与 Activity 的记录 | 核对工单等业务系统里的实际记录和字段 |
+
+## 5. 长任务等待：外部输入可以成为流程事件
+
+等待负责人确认时，不需要让原来的 Worker 进程持续占用线程或把审批状态只留在某个进程变量里。外部客户端可以向运行中的 Workflow Execution 发送 **Signal**；Temporal Service 将这个消息作为影响执行进展的事件记录，并调度新的 Workflow Task。Worker 处理该任务时重放已有历史，恢复等待前的状态，再处理 Signal 更新后的状态。
+
+概念上，流程可以写成这样：
+
+```text
+启动 Workflow
+  → 收集反馈并准备工单草稿
+  → 等待负责人确认（Signal）
+  → 收到确认后调度创建工单 Activity
+  → 保存 Activity 结果并结束
+```
+
+这不是一种“把所有状态都交给 Temporal、业务代码不必负责”的设计。Workflow 负责把流程状态和步骤表达清楚；应用仍需校验 Signal 的来源和内容、控制审批权限，并检查最终业务记录。等待被持久化，和审批本身有效，是两件不同的事。
+
+## 6. 把 Temporal 放回它负责的那一层
+
+Temporal Durable Execution 可以理解成一组协作关系：**Workflow 写出确定性流程，Temporal Service 持久记录事件并调度任务，Worker 执行 Workflow 与 Activity 代码，外部业务服务负责自己的数据和副作用。**
+
+它解决的是跨步骤、会等待或可能跨过进程重启的流程，如何记住已发生的步骤并继续向前。它不判断 Agent 的自然语言答案是否正确，也不能替外部业务系统证明数据已按预期写入。
+
+如果用金字塔收束本文：**顶层结论**是 Replay 能重建 Workflow 状态；**中间机制**是 Workflow 代码、Commands、Events、Activity 与 Worker 如何配合；**底层边界**是 Activity retry 仍可能重触外部接口，业务幂等和结果核对不能省略。读者带走这三点，就能把“流程恢复了”和“业务动作已经正确完成”区分开。
+
+继续看实践篇时，可以按同一阅读路径检查：先看 Workflow 产生了什么 Command，再看 History 记录了哪些 Event，接着确认 Activity attempt 到底执行几次，最后用业务系统验证副作用。后续运行验证篇会把 Worker 中断、重启和 History 检查变成可复现步骤；幂等原理篇则会单独拆解外部动作与完成确认之间的故障窗口。
+
+## 一页看懂 Temporal 概念
+
+| 你关心的事 | 对应概念 | 先记住什么 |
+| --- | --- | --- |
+| 流程写在哪里？ | Workflow Definition | 描述步骤与决策，需满足可重放的确定性要求 |
+| 一次运行走到哪？ | Workflow Execution + Event History | 每个执行实例有自己的事件历史 |
+| 谁推进代码？ | Worker + Workflow Task | Worker 处理任务；进程不是唯一状态存放处 |
+| 谁调用外部服务？ | Activity | 承接 I/O；失败或未确认时可能重试 |
+| 中断后怎样续上？ | Replay | 按历史重放 Workflow 逻辑，重建状态 |
+| 怎样避免重复业务写入？ | 外部幂等与结果核对 | 由应用和被调用服务落实，不由 Replay 自动保证 |
+
+只记一句话：**History 记录流程已经发生了什么，Replay 用这些记录重建 Workflow 状态，Activity 才去执行外部动作。**
+
+## 参考资料
+
+- Temporal：[Workflow Definition](https://docs.temporal.io/workflow-definition)
+- Temporal：[Workflow Execution](https://docs.temporal.io/workflow-execution)
+- Temporal：[Event History](https://docs.temporal.io/encyclopedia/event-history/)
+- Temporal：[Events and Event History](https://docs.temporal.io/workflow-execution/event)
+- Temporal：[Tasks](https://docs.temporal.io/tasks)
+- Temporal：[Activities](https://docs.temporal.io/activities)
+- Temporal：[Activity Definition — Idempotency](https://docs.temporal.io/activity-definition#idempotency)
+- Temporal：[Workflow message passing — TypeScript SDK](https://docs.temporal.io/develop/typescript/workflows/message-passing)
+- Temporal：[Versioning — TypeScript SDK](https://docs.temporal.io/develop/typescript/versioning)
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　Temporal 持久执行是什么：Workflow、Activity 与 Replay **（本文）**
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　Temporal 为什么重放 Workflow，却可能重试 Activity？幂等边界逐窗口拆解（计划中）
+- **05**　Restate 是什么：Journal、Durable Steps、Virtual Object 与 Workflow（计划中）
+- **06**　用 Restate `ctx.run` 做一个可恢复 Agent：从服务重启到人工唤醒（计划中）
+- **07**　Restate 的 Journal 如何重放？`ctx.run`、重试与外部幂等的真实边界（计划中）
+- **08**　Temporal vs Restate：同一 Agent 故障矩阵下比较恢复语义，而非口号（计划中）
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory（计划中）
+- **10**　Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁（计划中）
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 标注“计划中”的篇目将在各篇发布后补充站内链接。

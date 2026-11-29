@@ -6,6 +6,10 @@ draft: false
 summary: 'Agent 长任务的可靠性不止是中断后恢复。本文区分持久执行、OpenTelemetry 遥测、Promptfoo 轨迹评测与业务结果核验，并以工单创建故障说明如何判断未知结果、查证和安全重试。'
 ---
 
+<figure className="flex flex-col items-center text-center">
+  <img className="my-0 h-auto w-full" src="/static/images/2026-11-27-agent-long-running-work-reliability-overview/ticket-confirmation-cover.jpg" alt="工单已经生成，执行记录中的回执位置却仍然空着" />
+</figure>
+
 一次问答的结果就在聊天框里。一个需要等待确认、调用外部工具、再把结果带回来的 Agent 任务，完成情况却不能只看最后一句话。进程可能中途退出，跨服务调用可能只留下半段记录，换了模型也可能改变工具选择，即使最终回复看起来没变。
 
 这里说的**长任务**，重点不是运行了多少秒，而是任务能否跨越一次请求或一个进程的生命周期。围绕这类任务，有三个不同的工程问题：**中断后从哪里继续，运行中发生了什么，行为是否符合预期。** 它们分别对应持久执行、遥测与评测。至于外部动作是否真的发生、结果是否正确，还得回到业务系统查证。
@@ -14,9 +18,10 @@ summary: 'Agent 长任务的可靠性不止是中断后恢复。本文区分持�
 
 如果刚接触这些技术，可以先读第 1 至 3 节；如果正在排查「超时后要不要重试」，可以直接看第 4 节的工单案例。第 5 节的四个问题可以带回自己的项目。
 
-![金字塔阅读路线：核心结论、三个并列问题、工单案例与检查方法](/static/images/2026-11-27-agent-long-running-work-reliability-overview/reading-pyramid.svg)
-
-*图 1：从结论到机制，再到案例与检查方法。三种能力彼此并列，不是部署时必须依次搭建的三层。*
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-27-agent-long-running-work-reliability-overview/reading-pyramid.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-27-agent-long-running-work-reliability-overview/reading-pyramid.svg" alt="金字塔阅读路线：核心结论、三个并列问题、工单案例与检查方法" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：从结论到机制，再到案例与检查方法。三种能力彼此并列，不是部署时必须依次搭建的三层。</figcaption>
+</figure>
 
 ## 1. 持久执行：中断之后，任务如何继续？
 
@@ -39,7 +44,7 @@ Temporal 和 Restate 都属于这一问题空间，但保存和重建执行进�
 
 **遥测**（telemetry）是软件对外发出的运行信号。常见的三类信号关注点不同：指标适合观察一段时间内的错误率、请求量和延迟分布；日志适合记录带具体上下文的离散事件；追踪（trace）则把一次请求经过的操作串起来。一次追踪由多个 span 组成，每个 span 记录一项操作的时间、属性和状态等信息。它们互相补充：指标可以提示某服务整体变慢，trace 帮你定位某次调用经过哪里，日志则补充该步骤的具体事件。
 
-**OpenTelemetry（OTel）**提供开放的遥测规范、API 和 SDK。它不是自动观察所有组件的探针：应用和依赖需要埋点并导出信号；跨服务时，还要传播追踪上下文，服务端 span 才能与客户端调用关联。对负责集成的工程师，这意味着要逐段核对模型调用、Agent、工具客户端和工具服务是否都记录了预期 span，属性是否足以排查，又有没有采集不该外传的内容。
+**OpenTelemetry（OTel）** 提供开放的遥测规范、API 和 SDK。它不是自动观察所有组件的探针：应用和依赖需要埋点并导出信号；跨服务时，还要传播追踪上下文，服务端 span 才能与客户端调用关联。对负责集成的工程师，这意味着要逐段核对模型调用、Agent、工具客户端和工具服务是否都记录了预期 span，属性是否足以排查，又有没有采集不该外传的内容。
 
 如果工具通过 **MCP**（Model Context Protocol，模型上下文协议）接入，MCP 解决的是 AI 应用如何与工具或数据服务交互。它不是遥测规范，也不替应用保证 trace context 已跨进程传播。一次 MCP 调用即使成功返回，是否完成业务提交仍取决于具体工具接口的语义；是否能在追踪中看到整条路径，则取决于两端的埋点、导出和上下文传递。
 
@@ -53,9 +58,10 @@ Temporal 和 Restate 都属于这一问题空间，但保存和重建执行进�
 
 OpenTelemetry 与 Promptfoo 因而可以协作，但职责不同：配置相应埋点和采集后，OTel 轨迹可提供执行记录，Promptfoo 的用例和断言再判断记录是否符合预期。轨迹覆盖不足时，断言的结论也受限；测试用例通过，只表示这组输入和观测到的行为满足了所写条件，不表示生产环境每次运行都正确，也不证明第三方业务系统已完成写入。涉及“绝不在确认前创建”这类约束，仍应由工作流或工具服务执行时强制；评测用于发现回归、验证测试路径是否遵守约束。
 
-![遥测轨迹和测试预期共同进入行为断言](/static/images/2026-11-27-agent-long-running-work-reliability-overview/trace-to-eval.svg)
-
-*图 2：遥测记录测试中发生的操作，断言将它与用例的预期比对。两者都不能确认工单是否写入。*
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-27-agent-long-running-work-reliability-overview/trace-to-eval.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-27-agent-long-running-work-reliability-overview/trace-to-eval.svg" alt="遥测轨迹和测试预期共同进入行为断言" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：遥测记录测试中发生的操作，断言将它与用例的预期比对。两者都不能确认工单是否写入。</figcaption>
+</figure>
 
 ## 4. 一张工单，到底建成没有？
 
@@ -65,9 +71,10 @@ OpenTelemetry 与 Promptfoo 因而可以协作，但职责不同：配置相应�
 
 工单服务已经创建记录，但工作进程在保存返回的工单号之前退出。恢复时，执行记录里只有“已确认”和“开始创建”，没有“创建完成”。对恢复的进程而言，请求没到服务端、服务端已经写入但响应丢失、进程收到响应却没来得及保存，都可能留下相同的本地状态：**结果未知**。
 
-![工单创建的远端提交与本地确认窗口](/static/images/2026-11-27-agent-long-running-work-reliability-overview/d1.svg)
-
-*图 3：工单服务已写入，但执行器还没保存工单号。本地缺少完成记录，不等于远端没执行。*
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-27-agent-long-running-work-reliability-overview/d1.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-27-agent-long-running-work-reliability-overview/d1.svg" alt="工单创建的远端提交与本地确认窗口" /></a>
+  <figcaption className="w-full text-center" align="center">图 3：工单服务已写入，但执行器还没保存工单号。本地缺少完成记录，不等于远端没执行。</figcaption>
+</figure>
 
 ### 4.2 四个问题，分别查哪份记录？
 
@@ -128,8 +135,8 @@ OpenTelemetry 与 Promptfoo 因而可以协作，但职责不同：配置相应�
 ### 第一部分：长任务与持久执行
 
 - **01**　Agent 长任务的三个问题：如何恢复、如何观测、如何评测 **（本文）**
-- **02**　Temporal Durable Execution 是什么：Workflow、Activity、History 与 Replay（计划中）
-- **03**　从零跑一个 Temporal Agent：Activity 重试、人工审批与 Worker 恢复（计划中）
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](/blog/essay/2026-11-29-temporal-agent-worker-recovery)
 - **04**　Temporal 为什么重放 Workflow，却可能重试 Activity？幂等边界逐窗口拆解（计划中）
 - **05**　Restate 是什么：Journal、Durable Steps、Virtual Object 与 Workflow（计划中）
 - **06**　用 Restate `ctx.run` 做一个可恢复 Agent：从服务重启到人工唤醒（计划中）
