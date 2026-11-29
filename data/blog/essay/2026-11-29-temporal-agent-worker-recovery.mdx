@@ -8,17 +8,15 @@ images: ['/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agen
 ---
 
 <figure className="flex flex-col items-center text-center">
-  <a href="/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agent-worker-recovery-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agent-worker-recovery-cover.jpg" alt="工单流程在 Worker 停止后保留事件记录，另一 Worker 接续审批后的分派" width="1536" height="1024" /></a>
-  <figcaption className="w-full text-center">
-    审批先进入事件历史，新 Worker 接手后再分派。
-  </figcaption>
+  <a className="block w-full" href="/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agent-worker-recovery-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agent-worker-recovery-cover.jpg" alt="工单流程在 Worker 停止后保留事件记录，另一 Worker 接续审批后的分派" /></a>
+  <figcaption className="w-full text-center" align="center">审批先进入事件历史，新 Worker 接手后再分派。</figcaption>
 </figure>
 
-一张工单已经创建，负责流程的 Worker 却在等待审批时退出了。此刻负责人点了批准：这条消息会不会丢？换个 Worker 接手，需要重新建单吗？
+工单已经创建，Worker 正在等负责人审批，这时 Worker 突然退出了。负责人随后点了批准：消息还会送到吗？换一个 Worker 接手后，会不会又创建一张工单？
 
-**在这次本地实验里，即使 Worker 离线，仍在运行的 Temporal Server 也收到了审批。** 新 Worker 接手后沿着同一个 Workflow Run 继续，复用已记录的建单结果，只安排尚未发生的分派。这不是 Server 宕机恢复，也不代表真实工单 API 只会写入一次。
+这次本地实验里，Worker 退出时 Temporal Server 仍在运行，因此审批消息可以先存进流程记录。新 Worker 接手后，会从这份记录继续处理；已经完成的建单步骤不会因为换了 Worker 就重做，收到批准后才会安排分派。这里测试的是 Worker 中断，不是 Temporal Server 故障。真实工单服务能否避免重复写入，还需要单独的业务幂等措施。
 
-这篇按金字塔顺序讲：先给结论，再用三条观察解释它，最后给出能独立核对的记录。**建单**遇到写入前失败，第二次尝试成功；**审批**被拒绝时不分派；**恢复**发生在批准已写入历史、新 Worker 接到任务之后。最后一层分别看 History、Activity 尝试日志和模拟账本：它们回答的是流程走到哪、函数跑了几次、工单动作做到哪。
+实验还验证了两件事：创建工单的操作在写入前失败，重试后成功；负责人拒绝审批后，流程没有继续分派。要核对这些结果，得看三种不同记录：Event History 记下流程走到哪一步，Activity 日志记函数实际运行了几次，本地模拟账本记工单有没有创建或分派。
 
 <figure className="flex flex-col items-center text-center">
   <a className="block w-full" href="/static/images/2026-11-29-temporal-agent-worker-recovery/reading-pyramid.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-29-temporal-agent-worker-recovery/reading-pyramid.png" alt="实测阅读金字塔：先看审批先入历史、分派等待接手，再看三项观察和三类证据" /></a>
@@ -29,24 +27,28 @@ images: ['/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agen
 
 只想看结果，读第 4、5 节；想在本机复现，从第 2 节下载源码；想判断能不能用到生产，先看第 6 节的边界。
 
-## 1. 这次到底跑了什么
+## 1. 这次实验在验证什么
 
-场景是一条明确的工单流程：
+这里的 Worker 可以先理解为“运行流程代码的程序”。Temporal Server 保存流程进度，也会把需要处理的工作交给 Worker。两者是分开的：Worker 退出时，Server 仍可能运行并保留流程记录。本次实验正是检查这种情况；它没有测试 Server 自己发生故障时会怎样。
+
+Server 交给 Worker 的一份流程处理工作，叫作 **Workflow Task**。Worker 读取已有记录，执行流程代码，再把处理结果交回给 Server。实验中的工单流程很简单：
 
 ```text
 创建工单 → 等待人工审批 → 批准后分派
                          ↘ 拒绝则结束
 ```
 
-Workflow 只负责安排步骤和等待审批；`createTicket` 和 `assignTicket` 两个 Activity 执行模拟的工具操作；`decideTicket` Signal 携带批准或拒绝。这里称为 Agent，是指它把一个任务组织成可调用工具并等待人确认的流程，**不是模型在做自主决策**：实验里没有模型、网络服务或真实工单系统。
+Temporal 把流程分成两类工作：**Workflow（流程）** 决定先做什么、何时等待、收到批准后走哪条分支；**Activity（活动）** 执行流程中的具体操作。本文的 `createTicket` 和 `assignTicket` 是两个 Activity，分别模拟创建工单和分派工单；`decideTicket` 是审批消息的名称，内容只有“批准”或“拒绝”。
 
-我把三类证据分开留存：
+这里的“Agent”指会按步骤调用工具、并等待人工确认的流程。实验没有调用模型，也没有连接真实工单系统；工单动作都由本地 mock 代替。
 
-- **Event History**：Temporal 记录 Workflow 启动、Activity 调度与完成、Signal 到达及 Workflow 完成的事件。
-- **attempt 日志**：应用在 Activity 代码中记录每次实际运行、attempt 序号和进程 PID。
-- **mock 业务账本**：两个文件分别代表工单创建和分派是否发生。
+为避免把不同记录混为一谈，实验留了三种材料：
 
-这三者回答的问题不同。History 能说明编排记录到了哪一步；attempt 日志能看出测试 Activity 函数实际跑了几次；账本则反映这个简单 mock 写入了什么。实际系统里，最后一类证据应该来自业务服务，而不是 Temporal History 本身。
+- **Event History（事件历史）**：Temporal Server 保存的流程记录，可以查看 Workflow 启动、Activity 安排和完成、审批消息到达等事件。
+- **Activity 尝试日志**：示例程序在 Activity 每次运行时写下的记录，包括尝试次数和进程 PID。PID 是操作系统给进程的编号，可用来区分旧 Worker 和新 Worker。
+- **模拟业务账本**：本地文件，分别表示模拟的工单创建和分派有没有发生。
+
+可以把它们看成三种不同的核对依据：History 回答“流程记录走到哪一步”，尝试日志回答“Activity 函数实际执行了几次”，账本回答“这个模拟工单有没有被创建或分派”。它们不能互相替代。连接真实工单系统时，业务结果需要查工单服务自己的记录，不能只凭 Temporal 的流程历史判断。
 
 <figure className="flex flex-col items-center text-center">
   <a className="block w-full" href="/static/images/2026-11-29-temporal-agent-worker-recovery/evidence-path.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-29-temporal-agent-worker-recovery/evidence-path.png" alt="工单 Agent 的执行步骤与三类验证证据：History、Activity 尝试日志和模拟工单账本" /></a>
@@ -91,9 +93,11 @@ TEMPORAL_BIN="$PWD/.tools/temporal" npm run verify
 
 终端首行 `Evidence: …` 指向这轮新建的 `evidence/run-*` 目录。先打开 `summary.json` 核对结果，再按问题查文件：审批离线时有没有被接受，看 `recovery-worker-offline.json`；新 Worker 到底做了什么，对照 `recovery-completed.json` 和 `ledger/attempts.jsonl`。各轮的 Run ID 和 PID 会变化，下文的具体值取自同一批次 `run-zdVA1u`。
 
-## 3. Workflow：把“创建—等待—分派”写成可恢复流程
+## 3. Workflow：写清创建、等待和分派的顺序
 
-Workflow 里声明 Signal 和查询当前阶段用的 Query，再通过 `proxyActivities` 调用外部操作：
+Workflow 是流程代码：它写明先做什么、什么时候等待，以及根据审批结果走哪条分支。Activity 是流程调用的具体操作，例如创建或分派工单。Temporal Server 保存流程相关记录；Worker 重新接手时，会依据这些记录恢复流程状态。
+
+下面的代码声明了审批消息 `decideTicket` 和查询流程阶段的 `ticketStage`。`proxyActivities` 则告诉 Workflow 可以调用哪些 Activity，以及每次运行的超时和重试设置：
 
 ```ts
 export const decideTicket = defineSignal<[{ decision: Decision }]>('decideTicket');
@@ -106,7 +110,7 @@ const { createTicket, assignTicket } = proxyActivities<typeof activities>({
 });
 ```
 
-在 Workflow 中，先创建工单，然后等待有时限的审批条件；只有批准才安排分派：
+下面的顺序是：先创建工单，再等审批；三分钟内收到批准才安排分派，拒绝则直接结束：
 
 ```ts
 const ticket = await createTicket(input);
@@ -121,23 +125,23 @@ await assignTicket(ticket);
 return { status: 'assigned', ticketId: ticket.id, queue: ticket.queue };
 ```
 
-Signal handler（消息处理函数）只在等待审批、且尚未有决定时采纳 `approve` 或 `reject`。这意味着提前发送的审批可能被示例代码忽略，所以脚本先用只读 Query 确认 `awaiting-approval`，再发 Signal。测试里的审批由脚本发出，没有接入审批页面或身份系统；代码也设置了三分钟等待上限，但这次没有测试审批超时分支。
+Signal handler（Signal 处理函数）是 Workflow 中接收审批消息的代码。示例只在流程已进入“等待审批”、且还没有决定时，才采纳 `approve` 或 `reject`。如果消息来得太早，处理函数可能会忽略它，所以脚本先查询当前阶段，确认流程正在等审批，再发送消息。此次审批由本地脚本发出，没有审批页面，也没有身份验证。代码设了三分钟等待上限，但本次没有测试超时。
 
-两个 Activity 各自最多尝试三次，包含首次执行。`startToCloseTimeout` 限制单次尝试，`scheduleToCloseTimeout` 限制从调度到结束的总时间，包含排队和重试等待。客户端发 Signal 成功，只说明 Temporal Server 接受了消息，[不等于 Workflow 已处理](https://docs.temporal.io/develop/typescript/workflows/message-passing#send-a-signal-from-a-client)。第 5 节的离线快照刚好能把这两个时刻分开。
+两个 Activity 最多尝试三次，第一次运行也算一次。`startToCloseTimeout` 限制一次运行能持续多久；`scheduleToCloseTimeout` 限制从安排任务到它结束的总时间，包括排队和重试等待。Temporal 客户端发送 Signal 后收到成功，只说明 Server 已经收下这条消息，[不表示 Workflow 已经处理它](https://docs.temporal.io/develop/typescript/workflows/message-passing#send-a-signal-from-a-client)。第 5 节会看到：Worker 离线时，审批消息已被 Server 记录，但分派步骤还没有发生。
 
 ## 4. 三个场景：批准、拒绝，再加故障
 
 ### 基线：批准后才分派
 
-脚本启动 `baseline` Workflow，轮询 Query，等它进入审批阶段后发送 `approve`。最终结果是 `assigned / T-baseline / platform-ops`；History 中有 `createTicket` 与 `assignTicket` 两个 Activity，attempt 日志各一笔，mock 账本中 create 和 assign 文件各一个。
+脚本启动 `baseline` 这次流程，查询到它正在等待审批后发送 `approve`。流程最后返回 `assigned / T-baseline / platform-ops`，表示工单 `T-baseline` 已分派到 `platform-ops` 队列。Event History 记录了创建和分派两个 Activity；尝试日志显示它们各运行一次；模拟账本里也分别有创建和分派记录。
 
-### 负例：拒绝，不应分派
+### 拒绝分支：拒绝后不分派
 
-第二个 Workflow `negative` 在同样的审批位置收到 `reject`，最终状态是 `rejected`。History 只有 `createTicket` 的调度与完成，没有 `assignTicket`；账本也只有 create。这个负例比只读到一条“已拒绝”终端输出更有价值：它检查了后续写入步骤确实没有被调度。
+第二次运行叫 `negative`。它同样先创建工单、再等待审批；收到 `reject` 后以 `rejected` 结束。History 中能看到创建 Activity，但没有分派 Activity；模拟账本里也只有创建、没有分派。这就验证了拒绝分支确实停在分派之前，而不只是终端打印了一句“已拒绝”。
 
 ### Activity 第一次失败，第二次成功
 
-恢复场景给创建 Activity 传入 `failCreateOnce: true`。下面是 `activities.ts` 中真正注入失败的几行：
+恢复场景把 `failCreateOnce` 设为 `true`，让创建 Activity 第一次运行时故意失败。下面是 `activities.ts` 中负责注入这次失败的代码：
 
 ```ts
 const attempt = logAttempt('create', ticket.id);
@@ -148,21 +152,17 @@ recordOnce('create', ticket);
 return ticket;
 ```
 
-`recordOnce` 使用 `writeFileSync` 的 `wx` 标志：如果文件已存在，就不覆盖。这次失败发生在调用 `recordOnce` 之前，所以第一次只留下尝试日志；不需要靠文件去重才能得到一个 create 记录。第二次成功后，Workflow 才进入审批等待。
+`recordOnce` 用 `writeFileSync` 的 `wx` 标志写入文件：如果目标文件已存在，就不会覆盖它。这次实验把故障安排在 `recordOnce` 之前，因此第一次尝试只留下失败日志，没有创建账本文件；第二次尝试成功后才写入一条创建记录，Workflow 随后进入审批等待。要注意，这只说明本次模拟故障发生在写入之前，不代表真实服务遇到超时或断连时绝不会重复写入。
 
-在 `run-zdVA1u` 中：
+在 `run-zdVA1u` 这轮记录里，Event History 的 event 5 表示 Temporal 安排了 `createTicket`；event 6 记录这次 Activity 的第二次尝试开始，并附有上次失败的信息；event 7 表示 Activity 完成。单看这些 History 事件，不容易直接看出第一次函数调用的完整经过，因此还要核对应用写出的 `attempts.jsonl`：其中分别记录了 create attempt 1 和 2。模拟账本里只有一个 create 文件，因为第一次失败发生在写账本之前。
 
-- History event 5 是 `ActivityTaskScheduled(createTicket)`；event 6 显示 `ActivityTaskStarted` 的 `attempt=2`，并附有上次失败信息；event 7 是 Activity 完成。
-- `attempts.jsonl` 记录 create attempt 1 和 2。
-- mock ledger 只有一个 create 文件，因为第一次故障特意安排在任何业务写入之前。
+这也说明了为什么要分开看证据：Activity 尝试日志记录函数实际运行次数，History 记录 Temporal 的流程事件，账本记录模拟写入结果。Temporal 通常把多次重试记作同一个 Activity Execution 的过程，不一定为每一次尝试都单独生成 `ActivityTaskFailed` 事件；这轮第一次函数调用的独立记录来自应用日志。
 
-因此，不要只数 History 里的 `ActivityTaskStarted` 来还原每次 Activity 函数调用。Temporal 的重试历史记录会围绕 Activity Execution 及其终态组织；本次 attempt 1 的单独调用证据来自应用侧 attempt 日志，而不是一组独立的 `ActivityTaskFailed` 事件。
-
-Temporal Retry Policy 决定可重试失败如何再派发；这里显式设置 `maximumAttempts: 3` 和一秒初始间隔，本次只观察到从第一次失败到第二次成功。它既不是 SDK 默认策略的展示，也不是远端服务的 exactly-once 承诺。
+Retry Policy 决定符合条件的失败是否重新安排 Activity。本例设置最多尝试三次，重试间隔从一秒开始；实际只观察到第一次失败、第二次成功。它既不代表 SDK 默认配置，也不保证远端服务恰好只产生一次副作用。
 
 ## 5. Worker 停了，审批和分派各停在哪一步？
 
-把 `recovery` 留在审批等待阶段。这时建单已经完成，账本只有 `T-recovery.create.json`。接下来要分清两件事：Temporal Server 能接收审批，但只有 Worker 执行了 Workflow 逻辑，流程才会根据审批结果安排分派。就像工单系统收到了负责人回复，接手人还没读到，工单当然也还没派出去。
+恢复场景停在“等待审批”时，工单已经创建，模拟账本中有 `T-recovery.create.json`，但还没有分派记录。此时即使 Worker 不在，Temporal Server 仍可以接收审批消息；不过，要等某个 Worker 重新运行 Workflow、读到这条审批，流程才会决定是否分派。可以把它想成：负责人已经把回复交到工单系统，接手人还没查看之前，分派步骤不会自行发生。
 
 <figure className="flex flex-col items-center text-center">
   <a className="block w-full" href="/static/images/2026-11-29-temporal-agent-worker-recovery/worker-recovery-stages.png"><img className="my-0 h-auto w-full" src="/static/images/2026-11-29-temporal-agent-worker-recovery/worker-recovery-stages.png" alt="同一个 Run 的恢复过程：停机前只建单，离线时批准已写入 History 但未分派，新 Worker 接手后才首次分派" /></a>
@@ -171,7 +171,7 @@ Temporal Retry Policy 决定可重试失败如何再派发；这里显式设置 
   </figcaption>
 </figure>
 
-下面用 `SIGKILL` 模拟 Worker 突然退出。脚本先确认 Server 仍健康，再发批准，并在启动新 Worker 之前保存一份 History：
+脚本向 Worker 进程发送 `SIGKILL`，模拟它突然被强制结束。Temporal Server 是另一个仍在运行的进程；脚本先检查它是否健康，然后发出批准消息，并在启动新 Worker 前保存一份流程历史：
 
 ```js
 await stop(before, 'SIGKILL');
@@ -184,34 +184,36 @@ signal('recovery', 'approve');
 const offline = saveHistory('recovery', 'recovery-worker-offline.json');
 ```
 
-这一步特意强制结束 Worker 进程，而不是发起会等待在途任务的优雅关机；同时通过独立健康检查确认 Temporal Server 仍在运行。发送 Signal 后立即读取 History 和账本，得到离线快照：event 12 是 `WorkflowExecutionSignaled(decideTicket, approve)`，event 13 已安排 Workflow Task，但 History 尚无 `assignTicket`；业务账本仍只有 create。也就是说，消息已进入服务端历史，但尚无新 Worker 执行它之后的流程逻辑。
+这里强制结束 Worker，而不是让它先完成手上的任务再退出；单独的健康检查确认 Temporal Server 仍在运行。发出 Signal 后，脚本马上读取 History 和模拟账本。离线快照中的 event 12 记下了 `WorkflowExecutionSignaled(decideTicket, approve)`，表示 Server 已收到批准；event 13 表示有一个 Workflow Task 等待处理。此时 History 里还没有 `assignTicket`，账本也只有创建记录。换句话说，批准已经送达，但还没有 Worker 执行后续流程、安排分派。
 
-随后脚本启动新 Worker。两份 History 的 Run ID 都是 `01a22571-8272-768f-b5aa-111275735e85`；变的是 Worker PID，从 `53007` 换到 `53035`。以下按相对 Signal 到达的时间排列，事件号可对照原始 History：
+随后脚本启动新 Worker。两份 History 的 Run ID 都是 `01a22571-8272-768f-b5aa-111275735e85`，说明它们属于同一次 Workflow Execution；Worker 的 PID 则从 `53007` 变成 `53035`，表示接手的是另一个进程。下表按批准 Signal 到达后的相对时间排列，事件号可以在原始 History 中找到：
 
 | 相对时间 | 记录 | 发生了什么 |
 |---|---|---|
-| 0 秒 | History #12、#13 | 服务端记录批准 Signal，把 Workflow Task 排入旧 Worker 的 Sticky Queue（用于复用该 Worker 的缓存）。 |
-| 约 0.9 秒 | `worker-b.log` | 新 Worker 进入 `RUNNING`，尚未接到这个任务。 |
-| 约 10 秒 | History #14–16 | 旧队列中的 Workflow Task 等待领取超时（`SCHEDULE_TO_START`），转入普通队列后才由新 Worker 接手。 |
-| 约 10.1 秒 | History #19、#21、#25 | 首次调度 `assignTicket`，随后 Activity 完成、Workflow 返回 `assigned`。 |
+| 相对时间 | 证据 | 发生了什么 |
+|---|---|---|
+| 0 秒 | History #12、#13 | Server 记下批准，并先把 Workflow Task 放到旧 Worker 专用的 Sticky Queue（粘性队列，可复用该 Worker 的缓存）。 |
+| 约 0.9 秒 | `worker-b.log` | 新 Worker 已启动，但还没有接到这份工作。 |
+| 约 10 秒 | History #14–16 | 旧队列中的任务一直没人领取，等待超时（`SCHEDULE_TO_START`），随后转入普通队列。 |
+| 约 10.1 秒 | History #19、#21、#25 | 新 Worker 接手；此时才首次安排 `assignTicket`。分派完成后，Workflow 返回 `assigned`。 |
 
-新 Worker 接到任务后，[按 History 重放 Workflow，重建执行状态](https://docs.temporal.io/workflow-definition)。对于已经完成的 `createTicket`，重放使用记录中的结果，不会因换了进程就再调用它。应用侧日志也印证了这一点：两次 create 都来自旧 PID，唯一一次 assign 来自新 PID。
+新 Worker 取得任务后，会按 [History 重放 Workflow，重新建立流程状态](https://docs.temporal.io/workflow-definition)。通俗地说，它会重新读流程记录，确认工单已创建、审批已批准，然后从该继续的位置往下执行。因为创建工单的 Activity 已经完成，Temporal 会使用 History 中记录的结果，不会仅仅因为换了 Worker 就再次调用它。应用日志也显示，两次 create 尝试都来自旧 PID，唯一一次 assign 来自新 PID。
 
-这里没有一个执行到一半的 `assignTicket` 等着被接管：**Worker 被杀时尚未安排分派；新 Worker 处理了审批，才首次调度它。** 同样，#14 超时的是用于推进编排的 Workflow Task，不是分派 Activity，也不是三分钟的审批计时器。约十秒是这轮本机观察，不是 Worker 恢复时限。
+这次并不是新 Worker 接手一个“做到一半”的分派动作。旧 Worker 退出时，`assignTicket` 还没有安排；新 Worker 处理已记录的批准后，才首次安排分派。约十秒后发生的超时，是 Temporal 等待 Worker 领取 Workflow Task 超时，不是工单分派超时，也不是三分钟审批期限到期。约十秒只是在本轮实验中测到的时间，不代表通用的恢复时限。
 
 ## 6. 这次实验能证明什么
 
-| 核对点 | 本次实际观察 | 没有证明的事 |
+| 要核对什么 | 这次实验看到了什么 | 这次实验没有证明什么 |
 |---|---|---|
-| Activity retry | mock 创建调用第一次在 ledger 写入前失败，第二次成功；attempt 日志记录 1、2 | 真实业务系统写入成功但响应或完成回报丢失时不会重复 |
-| 人工审批 | Worker 离线期间 Signal 被写入仍运行中的 Server History | Signal 已授权、已由 handler 消费或具有业务合法性 |
-| Worker 恢复 | 新 PID Worker 接手同一 Run，之后首次安排分派并完成 | Temporal Server 宕机、多副本故障转移或灾备恢复 |
-| 业务效果 | 文件 mock ledger 里 create 和 assign 各一个文件 | 文件 `wx` 创建等价于生产数据库事务、分布式幂等或 exactly-once |
-| 测试结果 | 固定版本和这组确定性输入下，通过基线、拒绝和恢复断言 | 真实模型 Agent 的正确性、性能、SLA、安全性或所有 Worker 故障窗口 |
+| Activity 重试 | 模拟创建操作第一次在写入账本前失败，第二次成功；应用日志记录了两次尝试 | 如果真实工单服务已经写入、但调用方没收到结果，重试也不会造成重复 |
+| 人工审批 | Worker 离线时，仍在运行的 Server 把批准写入 History | 批准者有权限、Workflow 已处理这条消息，或审批符合业务规则 |
+| Worker 恢复 | 新 PID 的 Worker 接着处理同一个 Run，并首次安排、完成分派 | Temporal Server 故障、多副本切换或灾备恢复 |
+| 模拟业务效果 | 本地账本各有一条创建记录和分派记录 | 文件写入等同于生产数据库事务、跨服务幂等或 exactly-once |
+| 测试覆盖 | 固定环境和输入下，批准、拒绝及 Worker 恢复断言通过 | 真实模型 Agent 的正确性、性能、安全性、SLA 或所有故障情况 |
 
-下一步接真实工单系统时，至少要给创建动作稳定的业务幂等键或唯一约束，并在结果未知时能查询、核对或转人工；还要在 API 边界校验审批者权限并留下审计记录。Temporal 可以恢复流程并按策略重试 Activity，但不能替下游服务实现这些业务语义。
+接入真实工单系统时，创建请求应带上稳定的业务幂等键或唯一约束。这样，即使调用结果暂时未知，也能先查询工单是否已创建，再决定是否重试或转人工处理。审批接口还要检查审批者权限，并留下审计记录。Temporal 能恢复流程、按策略重试 Activity，但这些业务规则仍要由应用和下游服务落实。
 
-把开头的两个问题带回工单系统：审批能不能送到，要看服务端有没有接收；工单该不该再建，要看流程历史和业务系统分别知道什么。如果下游已经创建工单，而调用方没收到结果，就到了下一篇要拆解的故障窗口。
+所以，Worker 离线时要先分清两件事：审批有没有到达 Temporal Server，要看流程历史；工单是否真的创建或分派，则要查工单服务自己的记录。如果服务已经创建工单，但调用方没收到结果，就需要进一步处理“结果未知时能否安全重试”的问题。
 
 ## 参考资料
 

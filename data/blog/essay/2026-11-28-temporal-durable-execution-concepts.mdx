@@ -8,10 +8,8 @@ images: ['/static/images/2026-11-28-temporal-durable-execution-concepts/temporal
 ---
 
 <figure className="flex flex-col items-center text-center">
-  <a href="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg" alt="蓝色执行线在记录卡片之间中断，随后由青色线条接续" width="1536" height="1024" /></a>
-  <figcaption className="w-full text-center">
-    从已记下的进度接着走（GPT Image 2 生成）。
-  </figcaption>
+  <a className="block w-full" href="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-28-temporal-durable-execution-concepts/temporal-durable-execution-cover.jpg" alt="蓝色执行线在记录卡片之间中断，随后由青色线条接续" /></a>
+  <figcaption className="w-full text-center" align="center">从已记下的进度接着走。</figcaption>
 </figure>
 
 一个 Agent 收到工单后，先整理信息，再等负责人确认，最后调用工单系统创建记录。假设负责人隔了几小时才回复，而处理中间的 Worker 已经重启：下一位接手的 Worker 怎么知道前面走到哪一步？它又怎么避免把已经创建的工单再建一次？
