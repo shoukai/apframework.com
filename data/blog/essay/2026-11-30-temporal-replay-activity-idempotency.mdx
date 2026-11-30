@@ -1,0 +1,175 @@
+---
+title: 'Temporal 为什么重放 Workflow，却可能重试 Activity？幂等边界逐窗口拆解'
+date: '2026-11-30'
+tags: ['AI Agent', '软件架构', 'Temporal', 'Durable Execution', 'Workflow', '幂等']
+draft: false
+summary: 'Workflow Replay 读回已记录的结果，Activity 重试却可能再次建单。本文拆解四个故障窗口，用本地 Temporal 和 SQLite 对照两次尝试留下两张或一张工单，并说明超时后如何查账本、何时能安全重试。'
+images: ['/static/images/2026-11-30-temporal-replay-activity-idempotency/temporal-replay-activity-idempotency-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-30-temporal-replay-activity-idempotency/temporal-replay-activity-idempotency-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-30-temporal-replay-activity-idempotency/temporal-replay-activity-idempotency-cover.jpg" alt="Temporal 重放已记录的流程进度，Activity 重试可能再次请求工单服务；下游幂等将重复请求合并为同一业务动作" /></a>
+  <figcaption className="w-full text-center" align="center">Replay 复用流程历史；外部动作能否去重，要看被调用服务的幂等契约。</figcaption>
+</figure>
+
+建单 Activity 已经调用工单服务，服务也创建了工单；但 Worker 在把成功结果交给 Temporal 之前退出了。恢复后，Temporal 看到的记录里没有这次 Activity 的完成结果。那它会再次调用建单吗？如果会，怎么避免多出一张工单？
+
+**可能再建一张，但触发它的是 Activity 重试，不是 Workflow 重放。** Replay（重放）按事件历史重建流程状态；如果历史里已有建单结果，Workflow 就读回原来的工单号，不会再调用建单。可如果工单服务已经写入、Temporal 却还没记下成功，符合重试条件时，Activity 会再执行一次，工单服务也就可能收到第二次请求。
+
+一次 Activity 在 Temporal 里只有一份最终成功结果，不代表工单系统里只有一张单。要判断有没有重复，得查工单服务自己的记录。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-30-temporal-replay-activity-idempotency/reading-pyramid.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-30-temporal-replay-activity-idempotency/reading-pyramid.jpg" alt="金字塔导读：先分清重放和重试，再定位故障窗口，最后核对流程历史、尝试日志和工单账本" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：先分清重放和重试，再定位故障，最后查记录。这是阅读顺序，不是 Temporal 的架构图。</figcaption>
+</figure>
+
+下文沿用前一篇的工单流程：先创建、再审批、批准后才分派，不过只拆开第一步看。第 1、2 节讲清重放和重试各在做什么；第 3 节把故障时间线和本地实验放在一起看；如果正在接入工单 API，可以直接去第 4、5 节看幂等键怎么设计、超时后该查什么。
+
+## 1. Replay：重跑的是流程代码，不是所有外部动作
+
+Workflow 可以先理解成一份流程说明：先创建工单、再等待审批，批准后分派，拒绝则结束。Temporal 运行这份流程时，会把发生过的事件保存在 Event History 里。Worker 需要恢复流程状态时，会从 Workflow 代码重新执行，并将执行过程与 History 对齐。
+
+这就是 Replay。代码确实又运行了一遍，但它不是从头把所有外部请求再发一遍。比如，History 里已经记录 `createTicket` 成功并保存了返回的工单号，Replay 到这一步时，Workflow 读回这个结果，接着进入审批等待，不会只因 Worker 换了一个进程就重新创建工单。
+
+把 Replay 想成“照着旧记录重新走流程”比较接近：它帮助 Temporal 知道流程走到哪里，而不是重做旧记录里的每个业务动作。关于 Workflow、Activity、Event History 的基本关系，可先读[系列第 02 篇：Temporal 持久执行是什么](/blog/essay/2026-11-28-temporal-durable-execution-concepts)。
+
+## 2. Retry：重新执行的是 Activity attempt
+
+Activity 是 Workflow 调用的一项具体工作，比如请求工单服务创建一条记录。Temporal 会根据 Retry Policy 处理可重试的失败；超时也可能让服务在一段时间后认为 Activity 没有完成，并安排重试。新的 attempt 会重新运行 Activity 函数。
+
+这里有三个容易混在一起的词：
+
+| 名词 | 可以怎么理解 | 它不能直接说明什么 |
+|---|---|---|
+| **Activity Execution** | Workflow 安排的一项 Activity 工作，从安排到最终完成或失败 | 不代表 Activity 函数只运行一次 |
+| **attempt** | 这项 Activity 的一次实际尝试；失败后可能有下一次 | 不代表下游只收到一次请求 |
+| **Activity retry** | Temporal 按 Retry Policy 为失败或超时的 Activity 安排新的任务执行 | 不等于重新创建整个 Workflow Execution |
+
+[Temporal 的 Activity 文档](https://docs.temporal.io/activity-definition#activity-retry-policy)说的“完成一次”，指的是同一个 Activity Execution **若最终成功**，Workflow 只会看到一次成功结果。这不保证它一定成功，也不保证函数只跑一次。比如 Worker 做完外部写入就退出，Temporal 不会立刻知道进程没了；通常要等这次尝试的 `Start-to-Close` 超时，再按策略决定是否重试。超时也不等于已经发出的请求被撤回，工单服务仍可能继续处理。
+
+例如一个 Activity 先查数据库，再调用工单服务，最后把工单号写到文件。如果前两步成功，第三步失败，Activity 重试时函数可能从头开始：查库和调用工单服务都会再跑一遍。把步骤拆成更小的 Activity，可以缩小需要重试的范围；但每多拆一步，流程记录也会增加，而且服务之间仍不存在自动的原子事务。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-11-30-temporal-replay-activity-idempotency/replay-retry-boundary.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-11-30-temporal-replay-activity-idempotency/replay-retry-boundary.jpg" alt="Workflow Replay 从事件历史读取已完成结果；Activity Retry 可能再次调用工单服务" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：左边读回已保存的结果，右边可能重新发出请求。概念示意。</figcaption>
+</figure>
+
+## 3. 故障窗口逐个看：超时不等于远端没执行
+
+正常顺序是：发出建单请求 → 工单服务写入 → Worker 拿到工单号 → Temporal 记下 Activity 完成。中断落在哪两步之间，决定了接下来能看到什么。
+
+| 故障窗口 | Temporal 这边可能知道什么 | 工单服务那边可能发生什么 | 盲目重试的风险 | 应该核对什么 |
+|---|---|---|---|---|
+| 请求还没发出，Activity 就失败 | Activity 失败或超时，尚无完成结果 | 这次请求尚未造成建单效果（前提是能确认故障确实发生在调用前） | 通常可重试这一动作；但 Activity 里更早的其他写入仍需单独判断 | 应用日志中的调用开始点、下游请求记录 |
+| 请求已经发出，但调用方没拿到结果 | Temporal 还没有完成结果；客户端可能只看到超时或断连 | 请求可能没抵达，也可能已处理，只是响应丢了 | 再发一次可能产生第二个工单 | 按稳定业务键查询工单服务；查看请求/审计记录 |
+| 工单已创建，Worker 在报告完成前崩溃 | History 还没有 Activity 成功完成记录；超时后可能安排新 attempt | 远端记录已经存在 | 新 attempt 可能再次创建工单 | 用幂等键查原工单；核对工单号、项目、负责人和摘要 |
+| Activity 完成已记录，Workflow 后来 Replay | History 已有完成结果 | Activity 返回了工单号；实际有没有重复、字段对不对，仍以下游为准 | Replay 本身不会重调这个已完成 Activity | 先看 History 中返回的工单号，再按需查业务账本 |
+
+前三行里，特别容易混淆的是第二、第三行。调用端只看见超时，不足以知道服务端有没有完成写入。真正危险的是：Temporal 没拿到完成确认，但下游已经提交。这不是 Temporal “多记了一次完成”，而是两个系统对同一业务动作的认知暂时不一致。
+
+第 03 篇的本地实验让创建 Activity 在写入模拟账本**之前**故意失败，下一次 attempt 才完成建单。它验证了这一种“写入前失败”的路径；没有模拟真实工单服务已写成功、响应丢失或 Worker 在报告完成前崩溃。因此那次实验不能用来证明写后重试不会重复创建。完整的 Worker 恢复过程和实验记录见[系列第 03 篇：Temporal Agent 实战](/blog/essay/2026-11-29-temporal-agent-worker-recovery)。
+
+### 窄范围复现：下游是否去重，会改变账本结果
+
+把故障点从“写入前”移到“写入后”，就能看到差别。下面用 SQLite 充当工单账本：两组都在第一次建单写入后主动抛错，让 Temporal 安排第二次尝试。每组的两次尝试都带着同一个 `operation_id`；两组的区别只在于写入端是否按这个键去重。
+
+| 场景 | Activity 尝试 | 模拟工单账本 | 最终 Activity 结果 |
+|---|---:|---:|---|
+| 写入端不按操作键去重 | 2 次 | 2 张：`T-1`、`T-2` | 返回第二张 `T-2` |
+| 写入端按 `operation_id` 去重 | 2 次 | 1 张：`T-3` | 查回并返回原来的 `T-3` |
+
+两组都用了稳定的键，也都重试了。区别在写入端：第一组每次都插入一张新工单；第二组的数据库有唯一约束，`ON CONFLICT DO NOTHING` 跳过重复插入，再按键查回原工单。**只传键、不执行去重，照样可能多建一张。**
+
+两组的 History 都只有一条 `ActivityTaskStarted` 和一条 `ActivityTaskCompleted`。Started 事件标注的是第 2 次尝试，并附上一次的失败信息。要逐次核对函数到底进来几次，得看 SQLite 的 `attempts` 表：里面分别记了第 1 次和第 2 次。
+
+这个实验测试的是**提交后主动报错**：Temporal 收到了失败，没有收到成功结果。它没有测试网络丢包，也没有在写入后杀掉 Worker。可下载[实验源码](/static/images/2026-11-30-temporal-replay-activity-idempotency/temporal-idempotency-window-demo.tar.gz)，或查看[本轮结果摘要](/static/images/2026-11-30-temporal-replay-activity-idempotency/experiment-summary.json)。
+
+本轮固定环境是 macOS 26.6.1 arm64、Node.js `v22.22.2`、TypeScript `5.9.3`、Temporal TypeScript SDK `1.27.0`，Temporal CLI `1.10.1`（内含 Server `1.32.2`）。解压源码后，在实验目录运行：
+
+```bash
+npm ci --no-audit --no-fund
+npm run build
+TEMPORAL_BIN="/path/to/temporal" npm run verify
+```
+
+把命令中的路径换成 [Temporal CLI 1.10.1](https://github.com/temporalio/cli/releases/tag/v1.10.1) 的实际位置。每轮会生成一个 `evidence/run-*` 目录：先看 `summary.json`，再对照 `raw-history.json`、`deduped-history.json` 和 `tickets.sqlite`。其中 `attempts` 表记每次尝试，`tickets` 表才是工单账本。
+
+### History 不是 Activity 的逐次调用日志
+
+在 Activity 仍在运行或重试时，History 的事件呈现容易让人误读。Temporal 文档说明，Activity 尚未结束时，History 里可能只显示 Activity 已安排的事件；开始和最终完成/失败等事件会在 Activity 完成或重试耗尽后出现。要查看仍在运行的 Activity 当前 attempt count，可使用 Describe API；每次函数调用的细节，则应在 Activity 应用日志里记录。
+
+所以，History 适合回答“Temporal 已持久记录到哪一步”；应用日志回答“函数进入了几次、每次在哪失败”；工单账本回答“业务服务最终留下了什么”。它们不是三种写法不同的同一份日志，不能互相替代。
+
+## 4. 幂等键：Activity 身份不等于业务去重
+
+要让同一工单创建请求安全重试，常见办法是使用稳定的 **idempotency key（幂等键）**。关键是：键对应的是同一个业务动作，而不只是一次网络尝试。重试时复用同一个键和同一组已确认参数；不要每次 attempt 都生成新键，否则服务会把它们看成不同请求。
+
+Temporal 文档举了 `Workflow Run ID + Activity ID` 的例子：同一次 Activity 的多次重试可以沿用这个组合。这个键适合把去重范围限定在当前 Run，前提是同一 Run 不会为另一项业务动作复用该 Activity ID。如果值班人员手动开启一个新 Run 来补做原来的建单，Run ID 会变；若两次仍属于同一个建单意图，就该沿用原来的业务操作 ID。反过来，两张独立工单即使标题完全相同，也应该有不同的键。
+
+更重要的是，幂等键必须由**工单服务**实际处理。客户端把键放进 Workflow 变量，或在请求头里随便带一个值，都不会自动阻止重复写入。下游需要按 API 契约保存键与结果，并在重复请求到来时识别同一动作、返回已有结果或按约定拒绝。若同一键搭配不同参数，服务也应有明确行为，不能悄悄把错误的项目或负责人覆盖过去。
+
+如果工单服务由自己维护，可以让 `(tenant_id, operation_id)` 成为数据库唯一键，并让去重记录与工单写入在同一事务里提交。否则，先查有没有同一个键、再另起一步插入，两个并发请求可能都查到“没有”；如果先提交工单、再另存去重记录，中间崩溃又会留下新的空档。唯一约束只保护它覆盖的写入：建单后另发的通知，并不会跟着自动去重。
+
+接入前至少查清四件事：
+
+1. 这个服务是否支持幂等键，还是只能靠业务字段上的唯一约束？
+2. 键的作用范围是什么——租户、接口、资源类型，还是整个服务？
+3. 服务会保留去重记录多久，是否覆盖 Activity 的最长重试时间和人工补偿周期？
+4. 同一个键却带来不同参数时，服务会返回原结果、报冲突，还是产生未定义行为？
+
+如果下游提供按操作 ID 查询的接口，也要理解它的可见性延迟。刚提交完就查不到，可能是索引尚未更新；一次未命中不总能证明“肯定没有建单”。
+
+## 5. 结果未知时，先核对，再决定是否重试
+
+面对超时或 Worker 中断，不要把“Temporal 还没有完成记录”直接翻译成“工单没创建”。可以按下列顺序处理：
+
+1. **固定业务动作身份。** 在首次请求前生成并保存稳定的操作 ID，绑定这次建单已经确定的参数。后续重试沿用同一 ID 和原参数。
+2. **先查下游。** 若工单服务支持按幂等键或业务 ID 查询，读取已有记录，核对工单号、项目、负责人和内容。找到且匹配，就把它视作同一动作的结果，而不是再建一张。
+3. **服务支持幂等提交时，按原契约重试。** 使用原键、相同参数，并确认去重记录仍在有效期内。不能因超时就换一个新键。
+4. **查询和幂等都不可靠时，保留未知状态。** 等待服务记录可见、查审计日志或转人工核对。再发一个新请求可能把不确定变成重复副作用。
+5. **最后核对业务结果。** 有工单记录不等于工单内容正确；还要确认项目、负责人、描述等字段与最初请求一致。
+
+没有可靠去重能力的写接口，不宜直接沿用默认自动重试。可以把写入 Activity 的 `maximumAttempts` 设为 `1`，在 Workflow 里单独处理“结果待确认”，用只读查询或人工核对接续。关掉重试只是避免 Temporal 再发起一次尝试，不会撤销已经发出的请求，也不能替代对调用库和人工补偿路径的检查。
+
+## 6. 这套机制能证明什么，不能证明什么
+
+| 问题 | Temporal / 现有证据能说明什么 | 不能据此推出什么 | 生产还要补什么 |
+|---|---|---|---|
+| Workflow 是否恢复了？ | History 与 Replay 可以帮助重建流程状态；已完成 Activity 结果可供 Workflow 继续使用 | 外部业务目标必然达成 | 查下游业务记录并核对字段 |
+| Activity 为什么又运行？ | Retry Policy、超时和 attempt 记录可以解释 Activity 任务如何重试 | 每次 attempt 都对应一个新业务结果，或没有重复效果 | 应用日志与服务端调用记录交叉核对 |
+| 结果未知时能否重试？ | Temporal 可以按策略安排下一次 attempt | Temporal 自动知道远端是否已提交 | 下游幂等键/唯一约束、按操作 ID 查询、人工兜底 |
+| 本地实验验证了什么？ | 上一篇测写入前失败；本篇在写入后注入错误，两组的尝试次数相同，工单数不同 | 网络响应丢失时，生产接口一定能正确去重 | 用真实接口验证并发重复、响应丢失和去重过期 |
+
+回到开头：Worker 退出前，工单可能已经建好。恢复时即使 Workflow 最终拿到了工单号，也别用这一份结果去数工单。要回答“有没有多建”，用同一个业务操作 ID 去查账本。下一篇换到 Restate，看它如何用 Journal 记录执行进度，再用同一个问题检查它的边界。
+
+## 参考资料
+
+- Temporal：[Activity Definition — Idempotency](https://docs.temporal.io/encyclopedia/activities/activity-definition)
+- Temporal：[Retry Policies](https://docs.temporal.io/retry-policies)
+- Temporal：[Events and Event History](https://docs.temporal.io/workflow-execution/event)
+- Temporal：[Activity Execution](https://docs.temporal.io/activity-execution)
+- AWS Builders' Library：[Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　Temporal 为什么重放 Workflow，却可能重试 Activity？幂等边界逐窗口拆解 **（本文）**
+- **05**　Restate 是什么：Journal、Durable Steps、Virtual Object 与 Workflow（计划中）
+- **06**　用 Restate `ctx.run` 做一个可恢复 Agent：从服务重启到人工唤醒（计划中）
+- **07**　Restate 的 Journal 如何重放？`ctx.run`、重试与外部幂等的真实边界（计划中）
+- **08**　Temporal vs Restate：同一 Agent 故障矩阵下比较恢复语义，而非口号（计划中）
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory（计划中）
+- **10**　Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁（计划中）
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。
