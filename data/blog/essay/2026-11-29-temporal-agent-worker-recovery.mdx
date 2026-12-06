@@ -27,6 +27,22 @@ images: ['/static/images/2026-11-29-temporal-agent-worker-recovery/temporal-agen
 
 只想看结果，读第 4、5 节；想在本机复现，从第 2 节下载源码；想判断能不能用到生产，先看第 6 节的边界。
 
+**先认名词。** 这篇的实验会反复出现下面这些词，先各自归位：
+
+| 名词 | 一句话 | 这篇里它是谁 |
+|---|---|---|
+| Worker | 运行流程代码的进程 | 第 5 节里被 `SIGKILL` 杀掉的那个 |
+| Temporal Server | 保存流程记录、派发任务的服务 | 全程在线，没有被停 |
+| Workflow | 决定顺序和分支的流程代码 | 创建 → 等审批 → 批准后分派 |
+| Activity | 流程调用的一项具体操作 | `createTicket` 和 `assignTicket` |
+| Signal | 外部发给运行中流程的消息 | `decideTicket`，内容只有批准或拒绝 |
+| Event History | 这次运行的流水记录 | 用来核对流程走到哪一步 |
+| attempt | Activity 的一次实际尝试 | 第一次失败、第二次成功 |
+| PID | 操作系统给进程的编号 | 用来区分旧 Worker 和新 Worker |
+| Sticky Queue | 让同一个 Worker 优先接手自己处理过的流程 | 解释第 5 节那十秒等待 |
+
+其中最要紧的一条：**Worker 只是执行者，流程进度不保存在它身上。** 杀掉 Worker，流程不会丢；这也是第 5 节能成立的前提。
+
 ## 1. 这次实验在验证什么
 
 这里的 Worker 可以先理解为“运行流程代码的程序”。Temporal Server 保存流程进度，也会把需要处理的工作交给 Worker。两者是分开的：Worker 退出时，Server 仍可能运行并保留流程记录。本次实验正是检查这种情况；它没有测试 Server 自己发生故障时会怎样。
@@ -110,6 +126,17 @@ const { createTicket, assignTicket } = proxyActivities<typeof activities>({
 });
 ```
 
+这三个配置项各管一段时间，容易记混：
+
+| 配置 | 管的是哪一段时间 | 这篇里的值 |
+|---|---|---|
+| `startToCloseTimeout` | 单次运行最长能持续多久 | 5 秒 |
+| `scheduleToCloseTimeout` | 从安排任务到最终结束的总时长，含排队和重试等待 | 30 秒 |
+| `retry.initialInterval` | 第一次重试前等多久 | 1 秒 |
+| `retry.maximumAttempts` | 最多尝试几次，第一次运行也算一次 | 3 次 |
+
+所以「最多三次」的意思是：第一次运行 + 最多两次重试。第 4 节的故障场景里，实际只用到两次。
+
 下面的顺序是：先创建工单，再等审批；三分钟内收到批准才安排分派，拒绝则直接结束：
 
 ```ts
@@ -124,6 +151,16 @@ state.stage = 'assigning';
 await assignTicket(ticket);
 return { status: 'assigned', ticketId: ticket.id, queue: ticket.queue };
 ```
+
+逐行读这段流程，它就是全文的骨架：
+
+| 这一行 | 在做什么 | 停下来想一想 |
+|---|---|---|
+| `await createTicket(input)` | 先把工单建出来 | 这是一次 Activity，可能重试 |
+| `state.stage = 'awaiting-approval'` | 把当前阶段记进流程状态 | 方便外部查询，也方便重放后恢复 |
+| `await condition(..., '3 minutes')` | 挂起，直到收到审批决定或三分钟到 | 等待期间不占用 Worker 进程 |
+| `decision === 'reject'` | 拒绝就直接结束 | 这条分支不会安排分派 |
+| `await assignTicket(ticket)` | 批准后才**第一次**安排分派 | 第 5 节要验证的就是这一步什么时候发生 |
 
 Signal handler（Signal 处理函数）是 Workflow 中接收审批消息的代码。示例只在流程已进入“等待审批”、且还没有决定时，才采纳 `approve` 或 `reject`。如果消息来得太早，处理函数可能会忽略它，所以脚本先查询当前阶段，确认流程正在等审批，再发送消息。此次审批由本地脚本发出，没有审批页面，也没有身份验证。代码设了三分钟等待上限，但本次没有测试超时。
 
@@ -160,6 +197,16 @@ return ticket;
 
 Retry Policy 决定符合条件的失败是否重新安排 Activity。本例设置最多尝试三次，重试间隔从一秒开始；实际只观察到第一次失败、第二次成功。它既不代表 SDK 默认配置，也不保证远端服务恰好只产生一次副作用。
 
+三个场景放在一起，每份记录各说了什么就清楚了：
+
+| 场景 | Event History | Activity 尝试日志 | 模拟账本 | 这一组说明了什么 |
+|---|---|---|---|---|
+| `baseline` 批准 | 创建、分派两个 Activity | 各运行 1 次 | 创建、分派各一条 | 批准之后才安排分派 |
+| `negative` 拒绝 | 只有创建 Activity | 创建运行 1 次 | 只有创建 | 拒绝分支确实停在分派之前 |
+| `failCreateOnce` | 安排、第二次尝试开始、完成 | create 尝试 1 和 2 | 只有一条创建 | 失败发生在写入之前，重试没有造成重复 |
+
+注意最后一行：**尝试日志里是两次，账本里却只有一条。** 这正是三份记录要分开看的原因——只看 History 会以为一切正常，只看日志会以为建了两次，只有账本能回答「实际写了几条」。
+
 ## 5. Worker 停了，审批和分派各停在哪一步？
 
 恢复场景停在“等待审批”时，工单已经创建，模拟账本中有 `T-recovery.create.json`，但还没有分派记录。此时即使 Worker 不在，Temporal Server 仍可以接收审批消息；不过，要等某个 Worker 重新运行 Workflow、读到这条审批，流程才会决定是否分派。可以把它想成：负责人已经把回复交到工单系统，接手人还没查看之前，分派步骤不会自行发生。
@@ -190,18 +237,20 @@ const offline = saveHistory('recovery', 'recovery-worker-offline.json');
 
 | 相对时间 | 记录 | 发生了什么 |
 |---|---|---|
-| 相对时间 | 证据 | 发生了什么 |
-|---|---|---|
 | 0 秒 | History #12、#13 | Server 记下批准，并先把 Workflow Task 放到旧 Worker 专用的 Sticky Queue（粘性队列，可复用该 Worker 的缓存）。 |
 | 约 0.9 秒 | `worker-b.log` | 新 Worker 已启动，但还没有接到这份工作。 |
 | 约 10 秒 | History #14–16 | 旧队列中的任务一直没人领取，等待超时（`SCHEDULE_TO_START`），随后转入普通队列。 |
 | 约 10.1 秒 | History #19、#21、#25 | 新 Worker 接手；此时才首次安排 `assignTicket`。分派完成后，Workflow 返回 `assigned`。 |
+
+这张表的时间从「批准 Signal 到达」算起，`#12` 这类编号是 History 里的事件序号，可以在原始 History 中对照。最容易看错的是第一行和第四行：第一行说明**批准已经被 Server 记下**，第四行说明**分派在新 Worker 接手后才第一次被安排**。中间那十秒不是分派超时，而是 Temporal 在等旧 Worker 领取任务——Sticky Queue 优先把这活派给刚被杀掉的那个进程，等不到才转给通用队列。
 
 新 Worker 取得任务后，会按 [History 重放 Workflow，重新建立流程状态](https://docs.temporal.io/workflow-definition)。通俗地说，它会重新读流程记录，确认工单已创建、审批已批准，然后从该继续的位置往下执行。因为创建工单的 Activity 已经完成，Temporal 会使用 History 中记录的结果，不会仅仅因为换了 Worker 就再次调用它。应用日志也显示，两次 create 尝试都来自旧 PID，唯一一次 assign 来自新 PID。
 
 这次并不是新 Worker 接手一个“做到一半”的分派动作。旧 Worker 退出时，`assignTicket` 还没有安排；新 Worker 处理已记录的批准后，才首次安排分派。约十秒后发生的超时，是 Temporal 等待 Worker 领取 Workflow Task 超时，不是工单分派超时，也不是三分钟审批期限到期。约十秒只是在本轮实验中测到的时间，不代表通用的恢复时限。
 
 ## 6. 这次实验能证明什么
+
+这张表的三列是固定的读法：**第二列**写这次真的观察到了什么，**第三列**写人们最容易顺手外推、但这次实验并不支持的说法。读的时候先看第三列——它列出的正是「实验里成立」被当成「生产里也成立」的几种典型误读。
 
 | 要核对什么 | 这次实验看到了什么 | 这次实验没有证明什么 |
 |---|---|---|

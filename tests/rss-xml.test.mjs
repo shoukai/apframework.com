@@ -42,3 +42,19 @@ test('a reading feed uses reading article URLs and excludes drafts', () => {
   assert.doesNotMatch(xml, /Private|\/read\/notes\/private/)
   assert.doesNotMatch(xml, /\/blog\/first-book/)
 })
+
+test('a feed with a limit includes the newest published posts in date order', () => {
+  const posts = [
+    { path: 'blog/oldest', title: 'Oldest', date: '2026-11-01' },
+    { path: 'blog/second', title: 'Second newest', date: '2026-11-02' },
+    { path: 'blog/draft', title: 'Draft', date: '2026-11-04', draft: true },
+    { path: 'blog/newest', title: 'Newest', date: '2026-11-03' },
+  ]
+
+  const xml = generateRss(config, posts, 'feed.xml', 'blog', config.title, 2)
+  const titles = [...xml.matchAll(/<item>\s*<guid>[^<]+<\/guid>\s*<title>([^<]+)<\/title>/g)].map(
+    ([, title]) => title
+  )
+
+  assert.deepEqual(titles, ['Newest', 'Second newest'])
+})

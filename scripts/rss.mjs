@@ -7,17 +7,19 @@ import { allBlogs, allReadNotes } from '../.contentlayer/generated/index.mjs'
 import { generateRss } from './rss-xml.mjs'
 
 const outputFolder = process.env.EXPORT ? 'out' : 'public'
+const BLOG_FEED_LIMIT = 50
 
-function writeFeed(feedPath, posts, channelPath, channelTitle) {
+function writeFeed(feedPath, posts, channelPath, channelTitle, limit) {
   const filePath = path.join(outputFolder, feedPath)
   mkdirSync(path.dirname(filePath), { recursive: true })
-  writeFileSync(filePath, generateRss(siteMetadata, posts, feedPath, channelPath, channelTitle))
+  const xml = generateRss(siteMetadata, posts, feedPath, channelPath, channelTitle, limit)
+  writeFileSync(filePath, xml)
 }
 
 export default function rss() {
   const blogs = allBlogs.filter((post) => !post.draft)
-  writeFeed('feed.xml', blogs, 'blog', siteMetadata.title)
-  writeFeed('blog/feed.xml', blogs, 'blog', `${siteMetadata.title} · AI 技术`)
+  writeFeed('feed.xml', blogs, 'blog', siteMetadata.title, BLOG_FEED_LIMIT)
+  writeFeed('blog/feed.xml', blogs, 'blog', `${siteMetadata.title} · AI 技术`, BLOG_FEED_LIMIT)
   writeFeed('read/feed.xml', allReadNotes, 'read', `${siteMetadata.title} · 阅读`)
 
   for (const tag of Object.keys(tagData)) {

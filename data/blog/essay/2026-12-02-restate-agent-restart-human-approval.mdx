@@ -23,6 +23,28 @@ images: ['/static/images/2026-12-02-restate-agent-restart-human-approval/restate
 
 第 1 节讲代码怎么等审批，第 2、3 节看看重启前后具体留下了什么。只想自己跑一遍，可以直接看第 4 节。Journal、Workflow 和 `ctx.run` 的基本概念见[系列第 05 篇](/blog/essay/2026-12-01-restate-durable-execution-concepts)，不读上一篇也能跟着做。
 
+**先认名词，再认入口。** 这篇会用到下面这些词：
+
+| 名词 | 一句话 | 这篇里它是谁 |
+|---|---|---|
+| Workflow key（流程键） | 用来找到这一次审批流程的标识 | 例如 `approve-case` |
+| invocation ID | 每次 handler 调用的编号 | `run` 和 `decide` 各有各的 |
+| Durable Promise | 由 Restate 保存的等待点 | 名叫 `approval` 的那个 |
+| `suspended` | 调用挂起、正在等事件 | 重启前后都是这个状态 |
+| `attach` | 读取某次调用的最终结果 | 用来确认 `run` 到底走到了哪 |
+| Journal | 这次调用的步骤记录 | `prepare-ticket` 的结果存在这里 |
+| 模拟账本 | 分派到底有没有写下去 | `dispatch.jsonl` |
+
+同一条流程上有三个入口，职责分得很开：
+
+| 入口 | 谁调用它 | 它做什么 | 它不做什么 |
+|---|---|---|---|
+| `run` | 脚本在重启前异步提交一次 | 准备方案 → 等审批 → 批准后分派 | 不会自己产生审批决定 |
+| `decide` | 脚本在重启后提交 | 把批准或拒绝交给正在等的流程 | 不会改流程状态，也不会变成第二次 `run` |
+| `status` | 查询时调用 | 读当前阶段 | 只读 |
+
+把 `run` 想成「把工单放到待审批桌上」，把 `decide` 想成「在桌上盖一个章」，两者靠同一个流程键和同一个 Promise 名称对上号。
+
 ## 1. 一段流程，两个入口
 
 主入口 `run` 准备分派方案，然后停下来等审核。`decide` 是另一个入口，负责把批准或拒绝交给正在等的流程。两者使用同一个 **Workflow key（流程键）**，例如 `approve-case`。流程键用来找对这一次审批；Restate 另外给每次 handler 调用分配 invocation ID，所以 `decide` 有自己的调用 ID，不会变成第二次 `run`。查询阶段的 `status` 也是单独入口。
@@ -42,6 +64,17 @@ if (!approved) {
 }
 ```
 
+逐行读这段代码，它就是全文要验证的那条时间线：
+
+| 这一行 | 在做什么 | 重启后重新走到这里时 |
+|---|---|---|
+| `ctx.run('prepare-ticket', ...)` | 选值班组并生成随机标记，结果记进 Journal | 直接读回原方案，**不会**重新选组 |
+| `ctx.set('phase', 'awaiting-approval')` | 把阶段写进流程状态 | 状态还在，查询仍能看到 |
+| `ctx.promise('approval')` | 在名叫 `approval` 的等待点上挂起 | 仍在这里等，直到 `decide` 送来决定 |
+| `if (!approved)` | 拒绝就结束 | 拒绝组走到这里返回 |
+
+第二列和第三列的差别，就是这篇实验要证明的内容：**代码会重新跑一遍，但已经记下结果的步骤不会重做。**
+
 批准分支再用 `ctx.run('assign-ticket', ...)` 写一条本地记录，并把阶段改为 `assigned`。审批入口则在同一个流程键下找到名为 `approval` 的 **Durable Promise**，把决定传给它。可以把它理解成一个由 Restate 保存的等待点：
 
 ```ts
@@ -60,6 +93,15 @@ return { accepted: true }
 3. 启动新进程，Restate Server 沿用原数据目录和节点名，应用仍使用原端点。不重新注册服务，也不再提交 `run`。按原 invocation ID 查询，两组仍是 `suspended`，此时账本仍为空。
 4. 在各自的流程键上调用 `/restate/call/TicketApproval/<key>/decide`，分别提交批准和拒绝。再用 `/restate/attach/<invocation-id>` 读取原 `run` 的最终结果。
 
+这四步各自排除了一种「看起来成功」的假象：
+
+| 步骤 | 排除了哪种假象 |
+|---|---|
+| 1. 异步启动并记下 invocation ID | HTTP `202` 只表示受理，不表示流程已经跑完 |
+| 2. 确认 `suspended` 后才停进程 | 「日志打印了待审批」不等于 Restate 已经把等待记下来 |
+| 3. 重启后按原 ID 再查一次 | 进程换了，流程有没有丢 |
+| 4. 提交 `decide` 后用 `attach` 读结果 | `decide` 返回成功不等于工单已经分派 |
+
 <figure className="flex flex-col items-center text-center">
   <a className="block w-full" href="/static/images/2026-12-02-restate-agent-restart-human-approval/approval-timeline.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-02-restate-agent-restart-human-approval/approval-timeline.png" alt="先保存方案并进入挂起，再重启应用和 Restate，之后向同一流程提交审批；批准产生一条模拟分派记录，拒绝没有" /></a>
   <figcaption className="w-full text-center" align="center">图 2：按本地实验重绘的事件顺序，不代表各阶段耗时。</figcaption>
@@ -68,6 +110,8 @@ return { accepted: true }
 `decide` 返回成功和工单已经分派是两回事。前者确认审批决定提交成功，要看流程结果可以 attach 到原调用；要知道业务侧写了什么，还得查分派账本。
 
 ## 3. 三份记录，各回答一个问题
+
+这张表要横着读：**每一行是一个核对项，左右两列是同一件事在批准组和拒绝组的结果。** 真正区分两组的是最后两行——最终阶段和账本记录数；前面几行两组完全一样，说明「等待被记住」这件事与审批结果无关。
 
 | 核对项 | 批准组 `T-42` | 拒绝组 `T-43` |
 |---|---|---|
@@ -101,6 +145,16 @@ npm run demo
 这次验证的是**同一台机器、原数据目录保留、流程已经挂起时的进程重启**。没有模拟进程在写入中被硬杀、磁盘丢失、版本升级或另一节点接管。单节点恢复依赖原盘；不能把这次结果当成高可用或灾备测试。
 
 审批入口也不能只凭“知道流程键”就接受决定。接入真实系统时，需要确认审批人的身份和权限、决定对应哪张工单及哪份方案，还要处理超时、重复提交和方案变更。例如，审批人看到的是分派给 A 组的方案；如果此后要改成 B 组，就得明确原审批是否仍然有效，不能悄悄把它套到新方案上。
+
+这次实验没覆盖的部分，可以列成一张清单：
+
+| 要补的 | 这次实验为什么没覆盖 |
+|---|---|
+| 审批人身份与权限校验 | 决定由脚本直接提交，没有鉴权 |
+| 决定对应哪张工单、哪份方案 | 流程键能对上，但没校验决定内容 |
+| 审批超时与重复提交 | 脚本只提交了一次决定 |
+| 方案变更后原审批是否仍有效 | 实验里方案始终没变 |
+| 高可用与灾备 | 单节点、原数据目录，没有换盘或换节点 |
 
 最后，这里看到一条分派记录，说明**此次运行**走对了分支，并不说明真实分派接口天然只会写一次。若下游已经分派成功，但 Restate 还没记下步骤结果就中断，回调仍可能再执行。要防止重复分派，得查下游是否真的按同一个业务操作 ID 去重。下一篇会专门验证这段容易被忽略的时间窗口。
 

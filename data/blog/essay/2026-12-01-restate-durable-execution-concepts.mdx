@@ -23,6 +23,18 @@ images: ['/static/images/2026-12-01-restate-durable-execution-concepts/restate-d
 
 如果刚开始了解 Restate，先看第 1、2 节：为什么处理函数会再运行，已经完成的步骤却不一定重做。如果你在设计工单状态或审批入口，可以从第 3、4 节开始；想照着复跑实验，或处理建单超时，则看第 5、6 节。
 
+**先和 Temporal 对上号。** 前面三篇讲的是 Temporal，这里换一套词，容易断线。下表只是帮助记忆的**大致对应**，不代表两者实现相同：
+
+| Restate 的词 | 大致对应 Temporal 的 | 需要注意的差别 |
+|---|---|---|
+| Invocation | Workflow Execution | 都指「被跟踪的一次运行」 |
+| Journal | Event History | 都记录这次执行已发生的事；Temporal 靠重放代码与事件对齐，Restate 靠重跑 handler 并读回已记录的步骤结果 |
+| `ctx.run` 步骤 | 一次 Activity | Temporal 的 Activity 是独立任务，有自己的超时和重试配置；Restate 的步骤直接写在 handler 里 |
+| Workflow + Durable Promise | Workflow + Signal / `condition` | 都能让流程等外部决定；Restate 用一个具名 Promise，由另一个入口兑现 |
+| Virtual Object | 没有直接对应 | 按业务 ID 保存、可被多次调用共同读写的状态 |
+
+第 08 篇会把两边放进同一套故障里对照。这里只要记住一件事：**Restate 的恢复方式也是「重跑 handler + 读回已记录结果」，而不是保存进程内存。**
+
 ## 1. Restate Server 接请求，handler 执行业务逻辑
 
 先把系统拆成两边看：你的应用里写着查规则、建工单、分派等业务代码，Restate Server 则负责接收调用、保存进度、安排重试和等待后续事件。业务代码放在 **handler（处理函数）** 里，由 SDK 暴露出服务端点，再注册到 Restate Server。客户端通常把请求发给 Restate，由它转交给应用处理。Server 和应用是两个独立的部分。
@@ -56,6 +68,17 @@ const route = await ctx.run('read-routing-rule', () => loadRoute(ticket))
 
 外部 HTTP 请求、数据库读取或模型调用，可以放在 `ctx.run` 的回调里。Restate 自己管理的操作则直接用 handler 上的 `ctx` 方法，例如读写 KV、设定计时器或调用其他服务。不要在 `ctx.run` 回调里再调用 `ctx.get`、`ctx.sleep`，也不要嵌套另一个 `ctx.run`。
 
+哪些代码放哪里，可以按这张表判断：
+
+| 你要做的操作 | 写在哪里 | 为什么 |
+|---|---|---|
+| 外部 HTTP、数据库读取、模型调用 | `ctx.run` 的回调里 | 结果要记进 Journal，恢复时才能读回 |
+| 读写 KV、设定计时器、调用其他 Restate 服务 | 直接用 handler 上的 `ctx` 方法 | 这些由 Restate 自己管理，本来就可恢复 |
+| 读系统当前时间再决定分支 | 用 Restate 提供的确定性时间 API | handler 会重跑，普通代码必须能走出同一条路径 |
+| 在 `ctx.run` 回调里再调 `ctx.get`、`ctx.sleep` 或嵌套 `ctx.run` | 不要这样写 | 会破坏步骤记录的边界 |
+
+判断标准其实只有一条：**这一步的结果需不需要被记住？** 需要，就让它成为 Journal 里的一个步骤；不需要，就当普通代码。
+
 handler 重新运行时，普通代码仍要根据相同的已记录步骤走下去。比如，不要直接用系统当前时间决定要不要跳过建单；需要时间判断时，使用 Restate 提供的确定性时间 API。
 
 ## 3. 有 Journal，为什么还要 Virtual Object？
@@ -63,6 +86,18 @@ handler 重新运行时，普通代码仍要根据相同的已记录步骤走下
 Journal 记录的是**某一次调用做过什么**。但工单状态要能被不同时间的请求共同读写：值班员上午更新过，下午的另一个请求也得看到更新结果。两次请求是两次调用，下午那次不会自动接着用上午那次调用的 Journal。
 
 这时可以用 **Virtual Object（虚拟对象）** 按工单 ID 保存状态。比如，访问 `ticket-42` 的请求读写同一份 KV（键值状态）；访问 `ticket-43` 则用另一份。同一个对象键一次只允许一个有写权限的 handler 运行，因此对同一张工单的写入会排队；不同键可以并行。只读的 shared handler 可以同时查询状态。
+
+Journal 和 Virtual Object 都是「记住东西」，但记住的东西根本不同：
+
+| | Journal | Virtual Object 的 KV |
+|---|---|---|
+| 属于谁 | 某一次调用 | 某个对象键，也就是一张工单 |
+| 记的是什么 | 这次调用做过哪些步骤、每步结果是什么 | 这张工单当前的状态 |
+| 谁能读到 | 同一次调用恢复时 | 之后任何访问同一个键的请求 |
+| 能不能回答「这张工单现在到哪一步了」 | 不能 | 能 |
+| 类比 | 这一单的流水记录 | 这张工单的档案柜 |
+
+所以「昨晚那次调用记过什么」和「这张工单现在是什么状态」要分开问：前者查 Journal，后者查 Virtual Object 的状态或工单系统本身。
 
 这个排队只针对同一个对象键，不会锁住整个业务系统。如果某个有写权限的 handler 一直等审批，同一工单上另一个需要写入的 handler 也得等它结束。虚拟对象适合保存按 ID 读取的处理阶段、最后处理位置或会话状态；它不会自动变成跨工单搜索、报表或业务数据的权威来源，这些仍应由相应业务系统负责。
 
@@ -98,6 +133,8 @@ Workflow 可以用 **Durable Promise** 等审批结果。主 handler 调用 `ctx
 | 第二次 | `alpha` | 1 | 2 |
 | 第三次 | `beta` | 0 | 1 |
 
+这三行要横着看「读取到的旧值」这一列：前两行用同一个键 `alpha`，第二次读到的是第一次写下的 1；第三行换成键 `beta`，又从 0 开始。也就是说状态是**按键隔离**的，不是一份全局计数。这三次请求是三个独立调用，没有重试关系。
+
 实验环境是 macOS arm64、Node.js `22.22.2`、Restate Server `1.8.1-hotfix.2` 和 TypeScript SDK `1.16.8`。下载并解压[实验源码](/static/images/2026-12-01-restate-durable-execution-concepts/restate-concepts-demo.tar.gz)，进入解压后包含 `package.json` 的目录，在相关端口空闲时运行：
 
 ```bash
@@ -110,6 +147,8 @@ npm run demo
 ## 6. 什么时候还得查工单账本？
 
 如果 `ctx.run('create-ticket', ...)` 要调用工单系统的 API 建单，关键要看：**工单系统写入成功后，工单号有没有记进 Journal？**
+
+这两行就是全文的分界线：Journal 记下了结果，Restate 就能替你记住；没记下，Restate 只能按「这一步还没完成」处理，而下游可能已经写完了。
 
 | 中断位置 | 恢复时会发生什么 | 该查什么 |
 |---|---|---|

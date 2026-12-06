@@ -27,6 +27,19 @@ Temporal 的核心答案是：**用 Workflow 描述流程，用 Activity 执行�
 
 如果只想先建立整体印象，读引言和图 1；想弄清事件如何推进流程，从第 1 至 3 节顺着读；正在设计重试策略，可重点看第 4、5 节。
 
+**先给六个角色排个队。** Temporal 的概念之所以显得多，是因为它们分属三个不同的位置：一份代码、一次运行、一个进程。分清位置之后，后面每一节都能挂到某个角色上：
+
+| 角色 | 它是什么 | 通俗说法 |
+|---|---|---|
+| Workflow Definition | 你写下的流程逻辑 | 一份菜谱 |
+| Workflow Execution | 这份逻辑的一次实际运行 | 照菜谱做的这一单 |
+| Worker | 执行代码的进程 | 动手的厨师 |
+| Temporal Service | 保存流程记录、派发任务的服务 | 接单并记账的调度台 |
+| Activity | 流程安排的一项外部动作 | 需要出门办的那件事 |
+| Event History | 这一次运行发生过什么 | 这一单的流水记录 |
+
+最容易混的是 Workflow 和 Worker：**流程不等于进程**。Worker 可以退出，流程还在；因为真正让流程「记得自己走到哪」的，是 Temporal Service 保存的 Event History，而不是某个进程的内存。
+
 ## 1. 先分清：Workflow 有代码，也有一次次运行实例
 
 在日常交流里，“Workflow”有时指流程代码，有时指一次正在运行的流程。Temporal 的文档把它们区分为几类：
@@ -50,6 +63,17 @@ Workflow 代码不是直接在 Temporal Service 里运行。Worker 获取 Workfl
 
 Temporal Service 接收 Command 后执行相应的调度，并把进展写成 **Event**。这些事件按顺序组成该次 Workflow Execution 的 Event History。换句话说，Command 表达“希望服务做什么”，Event 记录“服务接受并推进了什么”。
 
+这两个词方向相反，放在一起看就不容易记混：
+
+| | Command | Event |
+|---|---|---|
+| 谁产生 | Workflow 代码通过 SDK 提出 | Temporal Service 写入 History |
+| 方向 | 从 Worker 指向 Service | 从 Service 落到记录里 |
+| 意思 | 我希望接下来做什么 | 这件事已经发生并被记下 |
+| 工单例子 | 安排一次 `createTicket` Activity | `ActivityTaskScheduled`：已安排；`ActivityTaskCompleted`：已完成 |
+
+一个细节值得记住：**Command 只是请求，Event 才是事实。** 读 History 时看到的是 Event；代码里的写法决定的是它想发出什么 Command。排查时两者对不上，通常是 Workflow 代码改动后与旧历史不兼容。
+
 以创建工单为例，概念上的顺序可以写成：
 
 1. 客户端启动一个 Workflow Execution，服务记录流程已启动。
@@ -71,7 +95,26 @@ Activity 的关键特点是它在 Workflow 的确定性重放路径之外执行�
 
 因此，Replay 中确实会再次执行 Workflow 代码，但这不等于再次调用已完成的 Activity。若“查询负责人”Activity 已完成并把结果写入 History，Workflow 重放时会读回这个已记录结果，继续按它做决定；不会仅因为 Worker 重启就再查询一遍。定时器等由 Temporal SDK 管理的步骤也通过历史和 SDK 语义恢复，不要求原 Worker 一直留在内存中等候。
 
+把一次重放拆成三步看，就明白「重跑代码」和「重做事情」差在哪：
+
+| Workflow 代码走到这一步 | History 里已经有什么 | 重放时发生什么 | 工单服务会被再调用吗 |
+|---|---|---|---|
+| 查询负责人（Activity） | 已记录完成和结果 | 直接读回原来那位负责人 | 不会 |
+| 等待负责人确认（Signal） | 已记录收到批准 | 读回批准，走批准分支 | 不会 |
+| 创建工单（Activity） | 还没有完成记录 | 走到流程的新进度点，发出安排 Activity 的 Command | 会，这是一次新的安排 |
+
+前两行是「照旧账本重新走一遍」，第三行才是真正的新工作。所以 Replay 恢复的是**流程状态**，不是把已经做完的外部动作再执行一遍。
+
 这套机制要求 Workflow 逻辑具有确定性：给定相同输入和既有历史，它需要产生与历史相容的 Workflow API 调用序列。比如系统墙钟、随机分支、直接网络请求都可能令重放走出不同路径；外部调用放入 Activity，时间和其他需要可重放的值则使用相应 SDK 提供的机制。若新版 Workflow 代码让仍在运行的执行实例产生不同的 Command 顺序，历史就可能无法与新代码对齐，因此 Workflow 代码演进需要考虑版本兼容。
+
+「确定性」听起来抽象，其实只要求一件事：**同样的输入和同样的历史，重跑出来的流程决定要一模一样。** 常见的越界写法有下面几类：
+
+| 写法 | 为什么会让重放走偏 | 应该怎么做 |
+|---|---|---|
+| 直接读系统当前时间 | 重放发生在几小时之后，时间不同，分支可能不同 | 用 SDK 提供的确定性时间 |
+| 直接用随机数 | 每次取值不同，命令顺序可能对不上历史 | 用 SDK 提供的确定性随机源 |
+| 在 Workflow 里直接发 HTTP | 结果无法从 History 读回，重放时只能再发一次 | 放进 Activity |
+| 改流程顺序后仍在跑旧实例 | 新代码产生的命令序列与旧历史不兼容 | 用版本机制管理演进 |
 
 可以把 Replay 想成“按旧账本重新走流程”，但不要把它想成“把整段应用代码无差别重跑”。它重跑的是用于重建流程状态的 Workflow 逻辑；已记录的 Activity 结果来自历史。只有当流程走到尚未完成的新步骤时，才会安排新的工作。
 
@@ -81,6 +124,17 @@ Activity 的关键特点是它在 Workflow 的确定性重放路径之外执行�
 
 - **Workflow Replay**：Worker 重放 Workflow 逻辑，按 Event History 重建状态。已完成的 Activity 结果从 History 读取，不会因此重新执行。
 - **Activity retry**：Activity attempt 失败、超时，或完成结果没有被 Temporal Service 记录时，服务可能按 Retry Policy 再派发一次 Activity Task。新的 attempt 会再次运行 Activity 代码；某些情况下，前一个 attempt 已经对外产生部分效果。
+
+把两者并排，一次故障里它们各管一段：
+
+| | Workflow Replay | Activity retry |
+|---|---|---|
+| 什么时候发生 | 需要继续推进流程时（换了 Worker、来了新任务） | 某次尝试失败、超时，或结果没被记录 |
+| 重新运行的是什么 | Workflow 流程代码 | Activity 函数 |
+| 结果从哪里来 | History 里已记录的结果 | 重新执行后产生的新结果 |
+| 会不会再碰外部服务 | 已完成的步骤不会 | 会，这就是重复写入的来源 |
+
+一句话记：**Replay 是把旧账本重新读一遍，retry 是把没交差的活再派一次。** 前者不会造成重复写入，后者会。
 
 想象建单 Activity 调用了工单服务。服务成功写入工单，但 Activity Worker 在向 Temporal Service 报告完成前崩溃。对流程历史而言，Activity 尚未记为完成；按重试策略，Temporal 可能再次派发它。于是工单系统可能收到重复创建请求。Temporal 能管理 Activity 的调度、超时和重试，却不能替任意第三方 API 自动加上业务幂等语义。
 
@@ -113,6 +167,16 @@ Activity 的关键特点是它在 Workflow 的确定性重放路径之外执行�
 ```
 
 这不是一种“把所有状态都交给 Temporal、业务代码不必负责”的设计。Workflow 负责把流程状态和步骤表达清楚；应用仍需校验 Signal 的来源和内容、控制审批权限，并检查最终业务记录。等待被持久化，和审批本身有效，是两件不同的事。
+
+这段等待里其实有三件事在不同的角色手上，很容易被当成一件：
+
+| 事情 | 谁负责 | 怎么确认 |
+|---|---|---|
+| 流程正在等什么 | Temporal，记录在 History 里 | 看到等待 Timer 或等待 Signal 的事件 |
+| 批准消息已经送达 | Temporal Service | History 里出现 `WorkflowExecutionSignaled` |
+| 批准已被流程处理 | 某个可用的 Worker | 后续出现新步骤的事件，或查询流程阶段 |
+
+所以「发送 Signal 成功」只说明第二件事发生了。Worker 不在时，消息会先存下来，等有 Worker 接手、重放历史之后，第三件事才会发生。
 
 ## 6. 把 Temporal 放回它负责的那一层
 

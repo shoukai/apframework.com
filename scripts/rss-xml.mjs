@@ -1,9 +1,17 @@
 import { escape } from 'pliny/utils/htmlEscaper.js'
 
-export function generateRss(config, posts, feedPath, channelPath, channelTitle) {
+export function generateRss(
+  config,
+  posts,
+  feedPath,
+  channelPath,
+  channelTitle,
+  limit = posts.length
+) {
   const published = posts
     .filter((post) => post.draft !== true)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .slice(0, limit)
   const channelUrl = `${config.siteUrl}/${channelPath}`
   const feedUrl = `${config.siteUrl}/${feedPath}`
   const items = published
