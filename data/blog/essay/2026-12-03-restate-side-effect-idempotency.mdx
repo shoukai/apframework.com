@@ -1,0 +1,143 @@
+---
+title: 'Restate 重试：工单为什么可能分派两次？'
+date: '2026-12-03'
+tags: ['AI Agent', '软件架构', 'Restate', 'Durable Execution', '幂等']
+draft: false
+summary: '工单已经分派，Restate 的 Journal 却还没记下成功。用本地 Restate 和 SQLite 复现提交后返回 503：两组分派回调都执行两次，账本分别留下两条和一条。'
+images: ['/static/images/2026-12-03-restate-side-effect-idempotency/restate-idempotency-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-03-restate-side-effect-idempotency/restate-idempotency-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-03-restate-side-effect-idempotency/restate-idempotency-cover.jpg" alt="一本尚未勾选完成项的执行日志，旁边是可能收到重复工单的分派托盘" /></a>
+  <figcaption className="w-full text-center" align="center">下游已经写入，并不代表 Restate 已经记下这一步的结果。头图由 GPT 图像模型生成。</figcaption>
+</figure>
+
+工单 `T-42` 获批后，Agent 请求分派服务把它交给值班组。服务已经写入数据库，回给 Agent 的却是 `503`。Restate 按配置重试时，值班组会不会收到两次分派？
+
+**要看分派服务怎么处理第二次请求。** 本地实验里，两组的分派回调都跑了两次，重试时都沿用各自的业务操作键。不按键去重的一组留下 **2 条**分派记录；按键去重的一组只留下 **1 条**，并返回第一次的回执。两组都读回了已记录的准备结果，没有重做准备工作。
+
+[上一篇](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)看的是重启后还能不能继续等审批。这篇接着看审批通过后的分派，用的是另一轮模拟数据，不沿用上次的运行状态。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-03-restate-side-effect-idempotency/reading-pyramid.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-03-restate-side-effect-idempotency/reading-pyramid.png" alt="阅读顺序：先懂已记录结果怎样重放，再看写入后的重试窗口，最后按键查分派账本" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：只想复跑，可以从第 5 节开始；正在接入业务 API，可以先看第 4 节。</figcaption>
+</figure>
+
+## 1. 同一个 handler 重进，为什么只重跑一个回调？
+
+审批通过后，程序用两个 `ctx.run` 处理分派。第一个生成随机标记，用它核对两次拿到的是不是同一份准备结果；第二个发 HTTP 请求，取回分派回执。
+
+Journal 是 Restate 的执行记录。按[官方 Durable Steps 文档](https://docs.restate.dev/develop/ts/durable-steps#run)，`ctx.run` 的结果会记到 Journal。重试时，Restate 可以重新进入 handler。遇到已有结果的 `ctx.run`，就读回结果，跳过回调；尚未完成的步骤如果符合重试条件，回调可能再跑一次。
+
+两组日志里，`handler-enter` 都出现了两次。每组两次拿到的准备标记相同，生成标记的回调只跑了一次，发分派请求的回调却跑了两次。只数 handler 进了几次，会把准备工作算多，也看不出下游写了几笔。
+
+## 2. 分派已提交，Restate 为什么还能重试？
+
+分派服务先提交数据库，Agent 再收到回执，Restate 最后记下步骤结果。这三件事不在同一个事务里。下游已经写入、Restate 却还没记下成功时，重试可能再发一次分派请求。
+
+实验用独立的本地 HTTP 服务模拟分派。收到第一次请求后，服务先提交 SQLite 事务，暂不回包。脚本趁这个间隙用只读连接查账本，再按原调用 ID 查 `sys_journal`。两边都查完，脚本才放行，让服务返回 `503`。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-03-restate-side-effect-idempotency/commit-retry-timeline.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-03-restate-side-effect-idempotency/commit-retry-timeline.png" alt="第一次回包前下游已写一条，Restate 还没有分派成功结果；返回 503 后重试，不去重两条、去重一条" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：按两组实验重绘。暖色区域是脚本核对两个系统的时点，不表示持续时间。</figcaption>
+</figure>
+
+回包前，两组账本都已有一条分派记录。Journal 里也有两条 `Command: Run`，分别叫 `prepare-ticket` 和 `assign-ticket`，但 `Notification: Run` 只有一条，对应的是准备步骤。**记下了分派命令，不等于记下了分派结果。**
+
+故障发生在发请求之前，这次请求就不会产生写入。如果成功结果已经记入 Journal，同一调用重放到这一步会读回结果。难判断的是中间这段：请求发出去了，回执没拿到，可能没写，也可能已经写了。实验只测了**提交后返回 503**，没有模拟响应丢失，也没有杀掉进程。
+
+## 3. 两次请求，为什么留下两种账本？
+
+下面是 `assign` handler 发请求和处理错误的代码。`operationId` 由动作名、工单号和审批决策号组成，同一次分派重试时沿用原键。
+
+```ts
+const { attemptCompletedSignal } = ctx.request();
+const operationId = `dispatch:${input.ticketId}:${input.decisionId}`;
+
+return await ctx.run("assign-ticket", async () => {
+  const response = await fetch(`${process.env.LAB_DISPATCH}/assign`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": operationId,
+    },
+    body: JSON.stringify(input),
+    signal: AbortSignal.any([
+      attemptCompletedSignal,
+      AbortSignal.timeout(60000),
+    ]),
+  });
+  if ([400, 409, 413].includes(response.status)) {
+    throw new restate.TerminalError(await response.text(), {
+      errorCode: response.status,
+    });
+  }
+  if (!response.ok) throw new Error(`dispatch returned HTTP ${response.status}`);
+  return await response.json();
+}, { initialRetryInterval: { milliseconds: 300 }, maxRetryAttempts: 3 });
+```
+
+`fetch` 收到 `503` 不会自动抛错。这里由代码检查状态码并抛出普通 `Error`，Restate 再按配置重试。两组的客户端都只提交一次入口请求，然后用 `attach` 等原调用返回；回调里也没有另写重试循环。
+
+| 同一业务动作的观察项 | 下游不按键去重 | 下游按键去重 |
+| --- | ---: | ---: |
+| handler 进入次数 | 2 | 2 |
+| `prepare-ticket` 回调执行次数 | 1 | 1 |
+| `assign-ticket` 回调执行次数 | 2 | 2 |
+| 下游响应 | `503 → 200` | `503 → 200` |
+| 首次回包前已有分派记录 | 1 | 1 |
+| 最终分派记录 | **2** | **1** |
+| 最终回执 | 第二条记录 | 第一次的记录 |
+
+不去重的一组照样把业务键记在账上，但把去重列留为 `NULL`，所以每次请求都能插入新行。另一组把业务键写进 SQLite 的 `UNIQUE` 列，用 [`ON CONFLICT DO NOTHING`](https://www.sqlite.org/lang_upsert.html) 跳过重复插入，再按键查回原记录。写入和冲突判断在同一个事务里。第二次请求照样到达分派服务，只是没有多写一行。
+
+两组的 Journal 最终都只有一份分派结果。要还原经过，先看 Journal 记到了哪一步，再从应用日志数回调跑了几次。至于有没有重复分派，要看业务账本里留下了几条记录。
+
+## 4. 入口幂等键和业务幂等键，有什么区别？
+
+两个请求头都可以叫 `Idempotency-Key`，关键是谁在读。[Restate 的入口键](https://docs.restate.dev/services/invocation/http#using-an-idempotency-key)用来识别重复的入口调用；分派服务读的是业务键，判断这次请求是不是在重做同一个分派动作。实验里两组都设置了入口键，也都向下游传了业务键。账本结果不同，是因为只有一组按业务键去重。本篇没有测入口重复提交。
+
+只用工单号作键，可能挡住下一次合法改派；每次重试换个新键，又会把同一个动作当成新动作。实验用工单号和审批决策号区分一次分派。接真实系统时，还要约定键在哪个租户范围内有效、哪些字段必须一致，以及去重记录要留多久。至少在业务允许补发的期限内，原记录得查得到。
+
+实验还试了一次同键改派：另起一个 Restate 调用，业务键不变，分派组却从 `on-call` 换成 `backup`。下游返回 `409`，应用把它转成 [`TerminalError`](https://docs.restate.dev/develop/ts/error-handling#terminal-errors)。分派回调只跑了一次，账本既没新增，也没改写。是应用决定遇到这种冲突就停，不是 Restate 见到 HTTP `409` 就会自动停止重试。就算取消请求，已经提交的写入也不会撤回。
+
+接真实 API 时，先问清楚：同一个键、同样的参数，能不能拿回原回执？如果接口既不认键，也不能按业务操作查结果，调用方不能只凭 `ctx.run` 或一次超时判断对方写没写。尤其是不可逆的动作，先对账或交给人工处理，不要直接重发。
+
+## 5. 怎么复跑，又该先看哪份记录？
+
+下载[实验源码包](/static/images/2026-12-03-restate-side-effect-idempotency/restate-idempotency-demo.tar.gz)并解压，在含 `package.json` 的目录执行：
+
+```bash
+npm ci --include=optional --ignore-scripts --no-audit --no-fund
+npm run demo
+```
+
+实验运行在 macOS arm64、Node.js `22.22.2`、npm `10.9.7`、SQLite `3.51.2`、Restate Server `1.8.1-hotfix.2` 和 TypeScript SDK `1.16.8`。Server 使用 npm 原生包，首次安装需要网络；运行只监听本机，不需要 Docker、云账号或模型密钥。源码包已在空目录复跑，[脱敏摘要](/static/images/2026-12-03-restate-side-effect-idempotency/experiment-summary.json)与项目里的首次运行逐字节一致。
+
+每跑一轮，脚本都会生成一个 `.runs` 子目录。`summary.json` 汇总了两组计数，`observations.json` 保存放行前后查到的 Journal，`trace.jsonl` 可以用来数回调跑了几次。最后打开 `dispatch.sqlite`：`requests` 记的是收到的请求，`assignments` 记的才是实际写下的分派记录。线上遇到类似故障，先找到原调用，再用业务键对账。弄清这笔分派有没有写入、是否属于同一个动作，再决定重试、返回原回执，还是交给人工处理。
+
+这次实验用的是顺序请求，只测了提交后返回 `503` 和同键冲突。硬杀进程、丢包、并发竞争、重试耗尽和真实工单 API 都没测。第 08 篇再把同类故障放到 Temporal 和 Restate 两边对照。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　Restate 重试：工单为什么可能分派两次？ **（本文）**
+- **08**　[Temporal vs Restate：同一工单的故障对照](/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。

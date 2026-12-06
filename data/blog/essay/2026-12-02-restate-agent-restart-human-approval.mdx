@@ -1,0 +1,136 @@
+---
+title: 'Restate Agent 实战：重启后继续等待人工审批'
+date: '2026-12-02'
+tags: ['AI Agent', '软件架构', 'Restate', 'Durable Execution', 'Workflow']
+draft: false
+summary: '用 Restate 和 TypeScript 跑一次工单审批：应用与单节点 Restate Server 重启后，原调用继续等待，审批到达后读回原分派方案。对照批准和拒绝的运行记录，附可复跑源码和脱敏结果。'
+images: ['/static/images/2026-12-02-restate-agent-restart-human-approval/restate-agent-restart-human-approval-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-02-restate-agent-restart-human-approval/restate-agent-restart-human-approval-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-02-restate-agent-restart-human-approval/restate-agent-restart-human-approval-cover.jpg" alt="工单先进入待审批状态，收到批准后沿原流程继续分派" /></a>
+  <figcaption className="w-full text-center" align="center">工单进入待审批状态。明天批准的，应该还是今天看到的那份方案。</figcaption>
+</figure>
+
+工单 Agent 已经给 `T-42` 选好了值班组，但分派前需要负责人批准。负责人明早才上线，应用和 Restate Server 今晚都要重启。明早点下“批准”时，Agent 还能接着处理这张工单吗？如果分派规则已经变了，它会不会重新选一个组？
+
+**在这次本地实验里，两个进程重启后，原调用仍在等审批。** 收到决定后，新进程重新进入处理函数，却没有重做已记进 Journal 的准备步骤，而是拿回原来的方案。批准组写入一条模拟分派记录，拒绝组没有写入。实验保留了 Restate 的原数据目录和节点名，不需要重新提交审批流程。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-02-restate-agent-restart-human-approval/reading-pyramid.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-02-restate-agent-restart-human-approval/reading-pyramid.png" alt="先看原调用能否继续等待，再看代码如何读回方案，最后核对调用状态、步骤日志和分派账本" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：先看结果，再看代码怎么接上，最后用三份记录核对。</figcaption>
+</figure>
+
+第 1 节讲代码怎么等审批，第 2、3 节看看重启前后具体留下了什么。只想自己跑一遍，可以直接看第 4 节。Journal、Workflow 和 `ctx.run` 的基本概念见[系列第 05 篇](/blog/essay/2026-12-01-restate-durable-execution-concepts)，不读上一篇也能跟着做。
+
+## 1. 一段流程，两个入口
+
+主入口 `run` 准备分派方案，然后停下来等审核。`decide` 是另一个入口，负责把批准或拒绝交给正在等的流程。两者使用同一个 **Workflow key（流程键）**，例如 `approve-case`。流程键用来找对这一次审批；Restate 另外给每次 handler 调用分配 invocation ID，所以 `decide` 有自己的调用 ID，不会变成第二次 `run`。查询阶段的 `status` 也是单独入口。
+
+下面摘出 `run` 的关键几行。实验不用模型：准备函数给已有工单选一个固定的值班组，再生成一个随机标记。这个标记是为了看重启后拿到的是不是原方案，不是工单 ID，也不是幂等键。
+
+```ts
+const plan = await ctx.run('prepare-ticket', () => {
+  return { ticketId: input.ticketId, team: 'on-call', marker: randomUUID() }
+})
+ctx.set('phase', 'awaiting-approval')
+
+const { approved } = await ctx.promise<{ approved: boolean }>('approval')
+if (!approved) {
+  ctx.set('phase', 'rejected')
+  return { phase: 'rejected', plan }
+}
+```
+
+批准分支再用 `ctx.run('assign-ticket', ...)` 写一条本地记录，并把阶段改为 `assigned`。审批入口则在同一个流程键下找到名为 `approval` 的 **Durable Promise**，把决定传给它。可以把它理解成一个由 Restate 保存的等待点：
+
+```ts
+await ctx.promise<{ approved: boolean }>('approval').resolve(decision)
+return { accepted: true }
+```
+
+关键在于这两处用了同一个流程键和同一个 Promise 名称。普通 JavaScript Promise 随应用进程消失；这里的等待由 Restate 保存。收到决定后，Restate 再调用应用。代码重新进入 `run`，走到 `prepare-ticket` 时拿回已记录的结果，走到 `approval` 时才拿到新的审批决定。换了应用进程，不等于换了一份方案。
+
+## 2. 等到确实挂起，再重启
+
+“日志打印了待审批”只能说明代码走到那里，不能证明 Restate 已把等待记下来。复跑脚本会查 Admin SQL，直到原 `run` 调用的状态变成 `suspended`，再停进程。为了让实验尽快进入挂起，脚本把服务的不活跃超时设为 1 秒；这不是审批截止时间，流程挂起后仍然等待决定。
+
+1. 通过 `/restate/send/TicketApproval/<key>/run` 异步启动。批准、拒绝两组各提交一次，分别保存返回的 invocation ID。HTTP `202 Accepted` 只说明已受理，不表示分派完成。
+2. 两组都进入 `suspended` 后，读取 Journal，并查模拟账本，确认尚无分派。然后向应用与 Restate Server 发送 `SIGTERM`，等两个进程退出。
+3. 启动新进程，Restate Server 沿用原数据目录和节点名，应用仍使用原端点。不重新注册服务，也不再提交 `run`。按原 invocation ID 查询，两组仍是 `suspended`，此时账本仍为空。
+4. 在各自的流程键上调用 `/restate/call/TicketApproval/<key>/decide`，分别提交批准和拒绝。再用 `/restate/attach/<invocation-id>` 读取原 `run` 的最终结果。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-02-restate-agent-restart-human-approval/approval-timeline.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-02-restate-agent-restart-human-approval/approval-timeline.png" alt="先保存方案并进入挂起，再重启应用和 Restate，之后向同一流程提交审批；批准产生一条模拟分派记录，拒绝没有" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：按本地实验重绘的事件顺序，不代表各阶段耗时。</figcaption>
+</figure>
+
+`decide` 返回成功和工单已经分派是两回事。前者确认审批决定提交成功，要看流程结果可以 attach 到原调用；要知道业务侧写了什么，还得查分派账本。
+
+## 3. 三份记录，各回答一个问题
+
+| 核对项 | 批准组 `T-42` | 拒绝组 `T-43` |
+|---|---|---|
+| 重启前 / 重启后、尚未提交决定 | `suspended` / `suspended` | `suspended` / `suspended` |
+| 同一个 `run` 调用在哪些进程进入 | 重启前一次，重启后一次 | 重启前一次，重启后一次 |
+| 准备回调实际执行 | 重启前 1 次；重启后读回原方案 | 重启前 1 次；重启后读回原方案 |
+| 最终阶段 | `assigned` | `rejected` |
+| 账本里的分派记录 | 1 条 | 0 条 |
+
+**查调用和 Journal，确认原流程没丢。** 重启前后，按同一个 invocation ID 看到相同的状态和查询结果：Journal 已有 `prepare-ticket` 的 `Run` 命令和结果通知，也有 `GetPromise` 等待命令。提交审批后，批准组的 Journal 多了 `assign-ticket`，拒绝组没有。
+
+**查应用日志，确认哪段代码真的重跑。** 两代应用分别记下 `run-enter`。准备回调只在第一代应用里记下 `prepare-callback`；两代应用的 `plan-returned` 则带着相同的工单号、分派组和随机标记。这里所谓“继续”，并不是保留上一个进程的内存，而是重新执行时读回已保存的结果。
+
+**查分派账本，确认实际写了什么。** 实验用一份 JSONL 文件代替分派服务。重启前和重启后尚未审批时都是零条；最终只有批准组的 `T-42` 写入一条，且记录里的分派组和标记与原方案一致。应用日志、Journal 和账本回答的是三件事，不能只看其中一个就下结论。
+
+## 4. 自己复跑一次
+
+下载并解压[实验源码](/static/images/2026-12-02-restate-agent-restart-human-approval/restate-approval-demo.tar.gz)，在含 `package.json` 的目录执行：
+
+```bash
+npm ci --include=optional --ignore-scripts --no-audit --no-fund
+npm run demo
+```
+
+本次用 Apple Silicon macOS、Node.js `22.22.2`、Restate Server `1.8.1-hotfix.2` 和 TypeScript SDK `1.16.8`。不用 Docker、云账号或模型密钥。脚本只在回环地址启动进程，需要端口 `19224`、`19270`、`19280`、`15222` 空闲。审批决定由脚本通过 HTTP 提交，模拟人工客户端，不需要再点审批界面。
+
+可先读[脱敏结果](/static/images/2026-12-02-restate-agent-restart-human-approval/experiment-summary.json)。本地每次运行在 `.runs/` 留一份独立记录：`summary.json` 是摘要，`observations.json` 保存查询和 HTTP 响应，`trace.jsonl` 可以数每次进入和回调，`dispatch.jsonl` 是模拟账本。复跑时先挑一组：用 invocation ID 对照调用记录和应用日志，再用流程键、工单号和标记核对账本。
+
+## 5. 接到真实工单前，还要补什么？
+
+这次验证的是**同一台机器、原数据目录保留、流程已经挂起时的进程重启**。没有模拟进程在写入中被硬杀、磁盘丢失、版本升级或另一节点接管。单节点恢复依赖原盘；不能把这次结果当成高可用或灾备测试。
+
+审批入口也不能只凭“知道流程键”就接受决定。接入真实系统时，需要确认审批人的身份和权限、决定对应哪张工单及哪份方案，还要处理超时、重复提交和方案变更。例如，审批人看到的是分派给 A 组的方案；如果此后要改成 B 组，就得明确原审批是否仍然有效，不能悄悄把它套到新方案上。
+
+最后，这里看到一条分派记录，说明**此次运行**走对了分支，并不说明真实分派接口天然只会写一次。若下游已经分派成功，但 Restate 还没记下步骤结果就中断，回调仍可能再执行。要防止重复分派，得查下游是否真的按同一个业务操作 ID 去重。下一篇会专门验证这段容易被忽略的时间窗口。
+
+## 参考资料
+
+- Restate：[Workflows：具名 Promise 与状态查询](https://docs.restate.dev/tour/workflows#workflow-promises)
+- Restate：[TypeScript Durable Steps](https://docs.restate.dev/develop/ts/durable-steps)
+- Restate：[HTTP 调用、异步提交与 attach](https://docs.restate.dev/services/invocation/http)
+- Restate：[自托管持久存储](https://docs.restate.dev/server/overview#persistent-volumes)、[单节点数据目录与节点名](https://docs.restate.dev/server/deploy/docker#single-node-restate-server)
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　Restate Agent 实战：重启后继续等待人工审批 **（本文）**
+- **07**　[Restate 重试：工单为什么可能分派两次？](/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。

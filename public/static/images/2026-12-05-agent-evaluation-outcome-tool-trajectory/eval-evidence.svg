@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="278" viewBox="0 0 920 278" role="img" aria-labelledby="title desc">
+  <title id="title">同一轮执行，三处取证</title>
+  <desc id="desc">最终回复取自对话消息。Tool 与 Trajectory 从同一份可观察执行记录分别检查名称参数和审批先后。Outcome 独立查业务账本。</desc>
+  <style>text{font-family:PingFang SC,Noto Sans CJK SC,Microsoft YaHei,Arial,sans-serif;fill:#16282f}.label{font-size:19px;font-weight:650}.note{font-size:17px;fill:#35515a}.step{font-size:20px;font-weight:650}</style>
+  <rect x="1" y="1" width="918" height="276" rx="8" fill="#f7faf9" stroke="#d5e0dc"/>
+  <rect x="359" y="23" width="202" height="46" rx="6" fill="#e5eeeb" stroke="#becfc8"/>
+  <text class="step" x="460" y="52" text-anchor="middle">同一次工单试跑</text>
+  <path d="M460 69v23m-302 24V92h604v24m-302-24v24" fill="none" stroke="#849b97" stroke-width="2"/>
+  <g>
+    <rect x="27" y="115" width="262" height="135" rx="7" fill="#fff" stroke="#d0ddda"/>
+    <text class="label" x="49" y="152">对话消息</text>
+    <path d="M49 168h218" stroke="#e1e9e7"/>
+    <text class="note" x="49" y="199">回复 · 告诉用户什么</text>
+  </g>
+  <g>
+    <rect x="329" y="115" width="262" height="135" rx="7" fill="#eef7f4" stroke="#b6cfc6"/>
+    <text class="label" x="351" y="152">执行记录</text>
+    <path d="M351 168h218" stroke="#ccdfd8"/>
+    <text class="note" x="351" y="199">Tool · 调了什么、参数对吗</text>
+    <text class="note" x="351" y="227">Trajectory · 是否先审批</text>
+  </g>
+  <g>
+    <rect x="631" y="115" width="262" height="135" rx="7" fill="#fff" stroke="#d0ddda"/>
+    <text class="label" x="653" y="152">业务账本</text>
+    <path d="M653 168h218" stroke="#e1e9e7"/>
+    <text class="note" x="653" y="199">Outcome · 最后写了什么</text>
+  </g>
+</svg>

@@ -1,5 +1,89 @@
 [
   {
+    "id": 1074,
+    "title": "打造个人成长的第二曲线",
+    "readDate": "2026-12-04",
+    "rating": 5,
+    "doubanUrl": "https://book.douban.com/subject/38557181/"
+  },
+  {
+    "id": 1075,
+    "title": "流量密码：低成本获客的新商业实战指南",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/39033893/"
+  },
+  {
+    "id": 1076,
+    "title": "商业数据分析（原书第3版）",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/36216004/"
+  },
+  {
+    "id": 1077,
+    "title": "适用于任何课堂的人工智能素养（教师如何科学、合理、安全、合规地应用人工智能）",
+    "readDate": "2026-12-04",
+    "rating": 3,
+    "doubanUrl": "https://book.douban.com/subject/39010481/"
+  },
+  {
+    "id": 1078,
+    "title": "人一旦开了窍，人生就开了挂",
+    "readDate": "2026-12-04",
+    "rating": 3,
+    "doubanUrl": "https://book.douban.com/subject/36924923/"
+  },
+  {
+    "id": 1079,
+    "title": "王阳明图传",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/35581774/"
+  },
+  {
+    "id": 1080,
+    "title": "只工作，不上班 : 20名不上班青年的人生白皮书",
+    "readDate": "2026-12-04",
+    "rating": 3,
+    "doubanUrl": "https://book.douban.com/subject/34839849/"
+  },
+  {
+    "id": 1081,
+    "title": "写作是门手艺",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/38184860/"
+  },
+  {
+    "id": 1082,
+    "title": "副业觉醒 挖掘你的赚钱能力 为你的人生多上一重保险",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/37744654/"
+  },
+  {
+    "id": 1083,
+    "title": "副业赚钱之道 : 从0到1打造多元化收入",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/34906886/"
+  },
+  {
+    "id": 1084,
+    "title": "GEO生成式引擎优化 : 掌握AI推荐流量分配权",
+    "readDate": "2026-12-04",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/38434678/"
+  },
+  {
+    "id": 1085,
+    "title": "本体驱动的AI大模型：方法与实践",
+    "readDate": "2026-11-22",
+    "rating": 4,
+    "doubanUrl": "https://book.douban.com/subject/38672172/"
+  },
+  {
     "id": 1054,
     "title": "精益创业 2.0",
     "readDate": "2026-11-01",

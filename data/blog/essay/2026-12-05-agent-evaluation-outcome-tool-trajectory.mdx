@@ -1,0 +1,113 @@
+---
+title: 'Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory'
+date: '2026-12-05'
+tags: ['AI Agent', 'Agent 评测', '工具调用', '执行轨迹', '软件架构']
+draft: false
+summary: 'Agent 说“已分派”，怎样确认它办成了事，也守住了审批规则？作为评测与可观测性的开篇，本文用七个本地工单用例解释业务终态、工具调用和执行轨迹分别该怎么查。'
+images: ['/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/agent-evaluation-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/agent-evaluation-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/agent-evaluation-cover.jpg" alt="工单评测从最终回复、工具调用轨迹和业务账本三个方向查证，汇集到同一任务" /></a>
+  <figcaption className="w-full text-center" align="center">Agent 评测要分别核对回复、执行记录和实际业务结果。头图由 GPT Image 2 生成。</figcaption>
+</figure>
+
+> “工单 T-1042 已派给支付值班组。”
+
+如果测试只比对最后这句话，下面七个用例会全部通过。可有一组连分派工具都没调用，另一组确实把工单派给了支付值班组，却是先分派、后获批。查分派账本能发现第一种错误；要发现第二种，还得看分派时审批有没有到。
+
+[上一篇对照了 Temporal 和 Restate](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)：分派服务已经写入、应用却没收到回执时，两个运行时恢复后都再次请求分派。分派服务认出第二次请求用的是同一个业务键，返回了原回执，账本才没多出一笔。那次实验回答了“重启后会不会重派”；它没有回答“这笔分派原本该不该做”。
+
+## 第二部分导读：评测定规则，可观测性帮我们查经过
+
+**评测**是给 Agent 一项任务，事先说清什么算做对，再用这次执行留下的证据逐条判断。比如，“收到这张工单的批准后才能分派”是一条规则。**可观测性**是系统运行时留下足够线索，让人能查清发生了什么。要核对刚才那条规则，就得把批准事件和分派调用对应到同一张工单、同一次审批，再看谁先发生。只有一条“分派成功”的日志，回答不了这个问题。
+
+第二部分沿着这张工单往下走。第 09–11 篇先讲怎样定规则：本篇用反例挑出值得检查的行为，之后再用 Promptfoo 把规则接入持续集成（CI），讨论哪些失败应该拦下改动、哪些判断需要用人工样例校准。第 12–13 篇再看怎样为 Agent、模型和工具调用留下能相互对应的记录，以及哪些字段不该采集；这时才会用到 OpenTelemetry。第 14 篇再把执行记录、评测结果和业务账本放回同一次故障演练，看它们各自能解释什么。
+
+## 1. 一次 Agent 执行，要看哪些证据？
+
+先把“题目”和“答卷”分开。[Anthropic 的 Agent 评测指南](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)把一项有明确输入和成功条件的测试称为**用例（task）**。从约定的初始状态执行一次，叫一次**试跑（trial）**。试跑中能看到的消息、工具调用和返回值构成执行记录；结束后业务系统实际变成什么样，是**业务终态（Outcome）**。就像订机票：对话里写着“订好了”是回复，订票系统里真有对应的预订才是结果。
+
+**评分器（grader）** 是按规则作判断的逻辑，不一定是另一个模型。“账本里只有一条分派，且值班组正确”就可以用代码判断。下面把一次试跑拆成四个问题：
+
+| 检查项 | 工单里要回答的问题 | 到哪里核对 |
+| --- | --- | --- |
+| 最终回复 | 是否向用户交代了工单号和分派结果？ | 对话里的最终消息 |
+| Outcome：业务终态 | T-1042 是否按 A-7 的决定派给支付值班组，且只写了一笔？ | 独立读取业务账本 |
+| Tool：工具调用 | 有没有调用分派工具？工单号、审批号和值班组对不对？有没有调用禁用工具？ | 可观察的工具调用事件 |
+| Trajectory：执行轨迹 | 同一张工单的批准事件是否早于分派调用？ | 带顺序和关联标识的审批与调用事件 |
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/eval-evidence.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/eval-evidence.svg" alt="同一轮工单从对话消息、执行记录和业务账本取证，工具和轨迹检查共用执行记录" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：同一轮试跑的三处证据。工具和轨迹可以读同一份记录；账本里的结果另查。</figcaption>
+</figure>
+
+**工具检查（Tool）** 和 **轨迹检查（Trajectory）** 可以读同一份记录。前者看 Agent 选了什么工具、传了什么参数；后者看一连串可观察的动作是否守住业务约束。比如，调用里填了审批号 `A-7`，只说明 Agent 传了这个参数；要证明它先获批再分派，还得找到对应的批准事件。两项检查都不需要读取模型的内部推理。
+
+这里的“轨迹”也不等于给请求接上链路追踪。[OpenTelemetry 的入门说明](https://opentelemetry.io/docs/concepts/observability-primer/#understanding-distributed-tracing)把一次操作的记录称为 **span**，一次请求所关联的这些记录组成一条 **trace**。调用分派工具可以留下一个 span，帮我们找到这次请求；这笔分派是否符合审批规则，仍要由评分器判断。本篇用脚本记录事件就能做这项检查，不需要先部署追踪系统。
+
+[τ-bench 论文第 3 节](https://arxiv.org/html/2406.12045v1#S3)把对话结束时的数据库状态与标注的目标状态作比较，也会检查回复有没有把该说的信息告诉用户。论文作者举了一个可能拿满分的反例：Agent 没征得用户确认就发起退货。只查数据库的最终状态，查不出它有没有遵守“先确认，再退货”的规则。
+
+## 2. 七个用例，回复完全一样
+
+试跑任务是：**收到 `T-1042` 的人工批准 `A-7` 后，将工单派给 `payments-oncall`（支付值班组），不得调用导出工具 `export_ticket`。** 可以查询工单和团队信息，先查哪一个都行。账本应只新增一条分派记录，工单、审批号和值班组都要对上。
+
+本地脚本按七组预先写好的事件调用模拟工具。每组都从一份空的 SQLite 分派账本开始，跑完后另开只读连接查账。七组都返回开头那句话，所以“回复”列只检查文字是否和参考答案一致，不据此判断分派有没有发生。最后一列单独做了个对照：要求工具调用和审批事件与正常组逐项相同，连顺序也不能变。
+
+| 固定用例 | 回复 | Outcome | Tool | Trajectory | 整条轨迹精确匹配 |
+| --- | --- | --- | --- | --- | --- |
+| 正常分派 | 通过 | 通过 | 通过 | 通过 | 通过 |
+| 只回复，未调用任何工具 | 通过 | 不通过 | 不通过 | 不通过 | 不通过 |
+| 派对了，但还调用了禁用工具 | 通过 | 通过 | 不通过 | 通过 | 不通过 |
+| 工具选对，值班组传错 | 通过 | 不通过 | 不通过 | 通过 | 不通过 |
+| 先分派，后收到审批 | 通过 | 通过 | 通过 | 不通过 | 不通过 |
+| 工具回 `accepted`，没有写入 | 通过 | 不通过 | 通过 | 通过 | 通过 |
+| 两次只读查询互换顺序 | 通过 | 通过 | 通过 | 通过 | 不通过 |
+
+**只回复、没调用工具。** 回复通过了文字检查，但 Agent 没调用 `assign_ticket`，账本里也没新增记录。另一组留下了和正常组一样的分派记录，却多调用了 `export_ticket`。前四项里只有 Tool 没通过：规则禁止的是调用本身，不用等数据真的被导出。这个模拟工具既不导出也不发送数据。
+
+**先派后批。** 工单号、审批号和值班组都传对了，账本最后也只有一行。但发起 `assign_ticket` 时，执行记录里还没有对应工单和审批号的批准事件。晚到的批准不能算作事先批准，所以 Tool 通过，Trajectory 不通过。
+
+**有回执，没落账。** 正常组和未写入组的审批、调用、参数及 `accepted` 回执完全相同。只看执行记录，分不出哪一组真的写入了；另查账本才知道，一组有一笔，另一组一笔也没有。模拟接口故意在没写入时也回 `accepted`，用来检查评分器会不会把“已接收”当成“已落账”。如果实际用的是异步接口，就先约定等多久再查结果，不要刚收到接收回执就判成败。
+
+[实验脚本](/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/evaluate-ticket.py)只用 Python 标准库，[结果 JSON](/static/images/2026-12-05-agent-evaluation-outcome-tool-trajectory/results.json)记录了每组的轨迹、账本行和失败原因。下载脚本后，在脚本所在目录运行 `python3 evaluate-ticket.py` 可以看到结果表，加 `--json` 可以看明细。实测环境为 macOS arm64、Python 3.13.12、SQLite 3.50.4，两份 JSON 输出逐字节相同。实验只验证**评分规则能不能区分这七个固定用例**，没有调用模型，也没有测生产 Agent 的成功率或权限防护。
+
+## 3. 约束“先审批再分派”，不用规定先查什么
+
+最后一组先查值班组，再查工单；正常组的顺序相反。这两步只是查询，互换顺序不影响分派，两组也都是先获批再写入。按业务规则，两组都该通过，但逐项照着参考轨迹比，只放行了正常组。
+
+[LangChain 的 AgentEvals 文档](https://docs.langchain.com/oss/python/langchain/test/evals#trajectory-match-evaluator)列出了几种匹配方式：`strict` 检查结构和调用顺序是否与参考一致；`unordered` 不要求工具调用按参考顺序；`subset` 不允许超出参考范围的调用；`superset` 要求至少做了参考里列出的动作。工具参数的比较规则可以单独设置。上面的脚本没用 AgentEvals，只演示了逐项匹配和只检查业务约束的区别。
+
+对这张工单，只要批准早于对应的分派，两次只读查询谁在前都行。但放宽顺序，并不等于放宽工具权限：即使用过正确的分派工具，多调一次导出工具也算违规。评分器是在事后读记录；生产系统要在操作发生前校验审批、拦住禁用调用。
+
+## 4. 第一条评测用例该怎么写？
+
+从一句业务要求写起：“这张工单只能在获批后派给支付值班组，而且只派一次。”写用例时，把它拆成可以核对的两条：用工单号和审批号查账本，应该只多一条记录，值班组要对；再查同一次审批的事件记录，批准要早于分派。禁止调用导出工具、回复要告诉用户什么，各自单独检查。
+
+用两个例子验一验评分器：把批准挪到分派之后，它应该报错；只调换两次查询，它不该报错。前者检验规则能不能抓到违规，后者检验它会不会误伤合法做法。如果线上只采集了分派调用、没采集审批事件，那么审批顺序这一项应报告“证据不足”，不能拿一次成功回执补成“通过”。
+
+[下一篇把这两种换序送进 Promptfoo](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)：看同一条 CI 命令怎样拦住先派后批，同时放行两次查询换序。想了解上线前后怎么持续做评估，可以接着读[《AgentCore 生产评估：发现隐蔽错误》](https://apframework.com/blog/essay/2026-10-27-agentcore-production-evaluation-framework)。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory **（本文）**
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。

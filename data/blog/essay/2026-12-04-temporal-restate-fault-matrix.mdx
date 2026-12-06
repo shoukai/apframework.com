@@ -1,0 +1,115 @@
+---
+title: 'Temporal vs Restate：同一工单的故障对照'
+date: '2026-12-04'
+tags: ['AI Agent', '软件架构', 'Temporal', 'Restate', 'Durable Execution', '幂等']
+draft: false
+summary: '用同一工单 Agent 和 SQLite 分派服务实测 Temporal 与 Restate：等待审批时重启应用，两边都能继续；写入后回包前中断，两边都重试，下游去重决定最终写一条还是两条。'
+images: ['/static/images/2026-12-04-temporal-restate-fault-matrix/fault-matrix-cover.jpg']
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-04-temporal-restate-fault-matrix/fault-matrix-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-04-temporal-restate-fault-matrix/fault-matrix-cover.jpg" alt="两条放着工单的纸带汇入同一个分派托盘" /></a>
+  <figcaption className="w-full text-center" align="center">两套运行时执行同一份工单流程，最后到同一个分派服务查账。头图由 GPT 图像模型生成。</figcaption>
+</figure>
+
+工单获批后，分派服务已经写入一条记录，却还没来得及返回回执，应用进程就被杀了。新进程接手后，Temporal 和 Restate 会不会再次请求分派？最终会留下几条记录？
+
+我们用同一套模拟接口分别跑了两个运行时。**等待审批时杀掉应用，恢复后原流程都能继续；分派服务写入后、回包前杀掉应用，两边都再次发起请求。** 没有业务键去重时，各留下两条记录；开启去重后都只留一条，第二次请求拿到第一次的回执。
+
+[Temporal 的单独实验](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)和[上一篇 Restate 实验](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)覆盖的是不同故障。这次把两边放进同一套审批流程和 HTTP 分派服务，在相同的业务时点停止应用，再分别检查运行时记录和服务端账本。两边的调度与重试机制仍然不同。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-04-temporal-restate-fault-matrix/reading-pyramid.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-04-temporal-restate-fault-matrix/reading-pyramid.png" alt="三层阅读路径：先看故障矩阵，再看运行时和业务账本，最后用源码复跑" /></a>
+  <figcaption className="w-full text-center" align="center">图 1：第 2 节看结果，第 3 节拆开最容易误判的故障，第 5 节可以直接复跑。</figcaption>
+</figure>
+
+## 1. 同一张工单，两种等待方式
+
+流程只有几步：先准备分派方案，再等待人工决定；批准后分派给值班组，拒绝则结束。准备工具会给方案加上随机标记，用来确认恢复后读到的还是原结果。实验不调用模型，也不连接真实工单系统。
+
+**Temporal** 将准备和分派分别写成 Activity。Workflow 注册审批 [Signal](https://docs.temporal.io/develop/typescript/workflows/message-passing#signals)，并通过 `condition` 等待决定。服务端收到 Signal，不等于 Workflow 已处理完它；因此测试读取原执行的最终结果，而不是把 Signal 发送成功当作工单处理完成。
+
+**Restate** 在同一个 `run` handler 中安排准备与分派，并分别用 `ctx.run` 包住这两个步骤。主流程等待名为 `approval` 的 [Workflow Promise](https://docs.restate.dev/develop/ts/external-events#workflow-promises)，同一 Workflow key 下的 `decide` handler 负责兑现它。拒绝时传入 `{ approved: false }`，而不是把 Promise 设为错误。`decide` 成功返回，只表示决定已提交；流程最终结果还要通过 `attach` 读取。
+
+## 2. 五种场景，两边各跑一遍
+
+分派由同一个 HTTP 服务处理。两边每组用同样的工单号、决策号和值班组，重试沿用由工单号和决策号组成的业务键。模拟服务按引擎隔离实验记录，避免先跑的一边替后跑的一边去重。停掉的是 **Temporal Worker 或 Restate 应用进程**；两个运行时服务和 SQLite 分派服务始终在线。
+
+| 场景 | Temporal：请求 / 写入 | Restate：请求 / 写入 | 原流程结果 |
+| --- | ---: | ---: | --- |
+| 正常批准，不停进程 | 1 / 1 | 1 / 1 | 已分派 |
+| 等待时硬杀，应用重启后批准 | 1 / 1 | 1 / 1 | 已分派 |
+| 等待时硬杀，应用重启后拒绝 | 0 / 0 | 0 / 0 | 已拒绝 |
+| 提交后、回包前硬杀，不去重 | 2 / 2 | 2 / 2 | 已分派，返回第二条回执 |
+| 提交后、回包前硬杀，按键去重 | 2 / 1 | 2 / 1 | 已分派，返回第一条回执 |
+
+首轮共运行十个用例，之后又用公开包完整复跑一轮。每个用例只启动一次原流程，准备工具也只执行一次；恢复后取回的仍是原方案标记。等待组在应用被杀前已经记录准备结果，停机时账本中还没有这张工单的分派记录。审批是在应用重启后提交的，因此这两组没有测试应用离线时能否收到决定。
+
+## 3. 为什么只记一次成功，却发了两次请求？
+
+为准确控制故障时点，模拟服务先在一个 SQLite 事务中记录请求和分派，提交后暂不返回第一次响应，连响应头也不发送。控制脚本通过独立只读连接确认账本已有一条分派，再检查运行时尚未记录分派成功，随后才向应用进程发送 `SIGKILL`。这次没有返回 `503`，也不是让业务代码主动报错。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-04-temporal-restate-fault-matrix/fault-window.png"><img className="my-0 h-auto w-full" src="/static/images/2026-12-04-temporal-restate-fault-matrix/fault-window.png" alt="首次请求已提交一条且不回包；查不到分派成功结果时硬杀应用；第二次请求后按是否去重留下两条或一条" /></a>
+  <figcaption className="w-full text-center" align="center">图 2：按两组中断实验重绘。暖色区域是写入后、应用退出前的核对窗口，不表示持续时间。</figcaption>
+</figure>
+
+- **Temporal：看 Event History。** 中断前，`assignTicket` Activity 已调度，但还没有对应的 `ActivityTaskCompleted`。恢复后沿用同一个 Activity 调度，最终成功记录中的 `attempt` 为 `2`。实验为单次 Activity 配置了 Start-To-Close 超时；[Temporal 通过该超时识别未上报结果的尝试](https://docs.temporal.io/encyclopedia/detecting-activity-failures#start-to-close-timeout)，再按重试策略重新调度。`ActivityTaskScheduled` 的数量不能代表 HTTP 请求数：[中间尝试不会各自生成一组 History 事件](https://docs.temporal.io/encyclopedia/retry-policies#event-history)。
+- **Restate：看 Journal。** 中断前，Journal 已有 `assign-ticket` 的 `Command: Run`，但只有准备步骤记录了 `Notification: Run`。应用退出打断执行连接；原调用恢复后，[`ctx.run` 读回已记录的准备结果](https://docs.restate.dev/develop/ts/durable-steps#run)，分派回调则再次执行。最终运行时只记录一份分派成功结果；两次请求由应用日志和 HTTP 请求账本核实。
+
+History 和 Journal 显示运行时记录到了哪一步，但不能单独说明外部服务写入了几笔。模拟接口的两组都发送了相同的 `Idempotency-Key`。未启用去重时，服务照常插入第二条；启用去重后，则由 SQLite 唯一约束和 [`ON CONFLICT DO NOTHING`](https://www.sqlite.org/lang_upsert.html) 阻止重复写入，再查询并返回原回执。**真正阻止第二笔写入的是分派服务的去重逻辑，不是请求头本身。**
+
+## 4. 选型时真正需要对照的三件事
+
+**流程代码与外部调用怎样安排。** Temporal Workflow 重放时，代码需要生成与既有 History 兼容的命令序列；HTTP、数据库和模型调用放在 Activity 中。Restate 则可在同一个 handler 中用 `ctx.run` 安排这些操作，让状态、等待与外部调用紧邻出现。与此同时，handler 仍需按兼容顺序发出已记录的 SDK 操作；放在 `ctx.run` 外的请求不会因为重放就自动避免重复。
+
+**故障时从哪里查。** Temporal Worker 轮询 Task Queue，可按原 Workflow ID 和 Run ID 查看 History。Restate 应用的 HTTP 端点注册到 Server 后，可用 Workflow key 提交审批，再按 `run` 的 invocation ID 查看 Journal。运行时 ID 用来定位流程，业务键用来定位分派，二者用途不同。还要确认下游对幂等键的处理：同键同参数能否返回原回执？同键不同参数又会怎样？
+
+**旧流程运行期间如何升级。** [Temporal 文档](https://docs.temporal.io/workflow-definition#deterministic-constraints)要求考虑命令兼容与 Worker 版本管理；[Restate 文档](https://docs.restate.dev/services/versioning)建议注册新版本端点，让未完成调用继续留在原部署。这次实验两边都用原代码重启，没有测试升级。实际选型时，可以拿最长的审批流程推演：旧版本要保留多久？回滚后由谁处理尚未完成的任务？
+
+## 5. 怎么复跑，先看哪份记录？
+
+下载[实验源码包](/static/images/2026-12-04-temporal-restate-fault-matrix/fault-matrix-demo.tar.gz)并解压。安装 [Temporal CLI 1.10.1](https://github.com/temporalio/cli/releases/tag/v1.10.1) 到 PATH，或把可执行文件路径传给 `TEMPORAL_BIN`。然后在解压目录运行：
+
+```bash
+npm ci --include=optional --ignore-scripts --no-audit --no-fund
+npm run demo
+```
+
+实测环境为 macOS arm64、Node.js `22.23.4`、npm `10.9.9`、SQLite `3.53.4`；Temporal 使用 Server `1.32.2` 和 TypeScript SDK `1.27.0`，Restate 使用 Server `1.8.1-hotfix.2` 和 TypeScript SDK `1.16.8`。依赖由锁文件固定。首次安装需要网络；运行只监听本机，不需要 Docker、云账号或模型密钥。空目录复跑得到的[脱敏摘要](/static/images/2026-12-04-temporal-restate-fault-matrix/experiment-summary.json)和首轮逐字节一致。
+
+每轮实验都在 `.runs/` 下建一个目录。`observations.json` 保存运行时记录和中断前后的账本快照，`trace.jsonl` 可以数准备和分派工具各调用了几次。打开 `ledger.sqlite`，分别查 `requests` 和 `assignments`，就能对上两件不同的事：服务收到了几次请求，最终留下了几笔分派。
+
+这轮只停应用进程，没有重启运行时、模拟网络分区，也没有测试并发、真实 API 或版本迁移。两边识别失败的机制和超时配置不同，这组数据不能用来比较恢复速度。
+
+## 第一部分小结：流程接着跑，谁来保证工单不重派？
+
+工单还在等审批时，Temporal 和 Restate 都能在应用重启后接着处理原来的工单。之前备好的方案不用重做；这时提交批准，分派服务收到一次请求、写一笔；提交拒绝，它就一次请求也收不到。这是持久执行在这组实验里解决的问题：应用进程没了，已经完成并记录的工作不必从头再来。
+
+把中断推迟到分派服务已经写入、回执却还没送达，答案就变了。对服务来说，第一笔已经提交；对运行时来说，分派还没有成功结果。**两边恢复后都发了第二次请求，区别只在下游怎么处理它。** 不去重，账本里就有两笔；分派服务按工单号和审批号去重，账本才只留一笔。换运行时不能替分派服务做这个决定。
+
+因此，验收一个可恢复的工单流程，不能只看它最终是否显示“已分派”。用运行时记录确认接续的是哪次执行，再用同一个业务键去分派服务查账。即使查到恰好一笔，还有一个问题没回答：**发起分派的那一刻，这张工单已经获批了吗？** [第二部分从这个问题开始：怎样评测 Agent 的结果和行为](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　Temporal vs Restate：同一工单的故障对照 **（本文）**
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
+- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。

@@ -1,0 +1,122 @@
+{
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v22.22.2",
+    "server": "1.8.1-hotfix.2",
+    "sdk": "1.16.8"
+  },
+  "restart": {
+    "app": "SIGTERM",
+    "server": "SIGTERM",
+    "sameServerDataDirectory": true,
+    "sameNodeName": true,
+    "registrations": 1
+  },
+  "assignmentRows": {
+    "beforeRestart": 0,
+    "afterRestartBeforeDecision": 0,
+    "final": 1
+  },
+  "cases": [
+    {
+      "key": "approve-case",
+      "decision": true,
+      "submissions": 1,
+      "sameRunInvocation": true,
+      "decisionHasDifferentInvocationId": true,
+      "beforeRestart": "suspended",
+      "afterRestartBeforeDecision": "suspended",
+      "handlerGenerations": [
+        1,
+        2
+      ],
+      "prepareCallbackGenerations": [
+        1
+      ],
+      "samePlanOnReplay": true,
+      "journalBeforeRestart": [
+        {
+          "index": 0,
+          "entry_type": "Command: Input",
+          "name": ""
+        },
+        {
+          "index": 1,
+          "entry_type": "Command: Run",
+          "name": "prepare-ticket"
+        },
+        {
+          "index": 2,
+          "entry_type": "Notification: Run"
+        },
+        {
+          "index": 3,
+          "entry_type": "Command: SetState",
+          "name": ""
+        },
+        {
+          "index": 4,
+          "entry_type": "Command: GetPromise",
+          "name": ""
+        }
+      ],
+      "journalUnchangedAfterRestartBeforeDecision": true,
+      "journalNamesAfterDecision": [
+        "prepare-ticket",
+        "assign-ticket"
+      ],
+      "finalPhase": "assigned",
+      "assignmentRows": 1
+    },
+    {
+      "key": "reject-case",
+      "decision": false,
+      "submissions": 1,
+      "sameRunInvocation": true,
+      "decisionHasDifferentInvocationId": true,
+      "beforeRestart": "suspended",
+      "afterRestartBeforeDecision": "suspended",
+      "handlerGenerations": [
+        1,
+        2
+      ],
+      "prepareCallbackGenerations": [
+        1
+      ],
+      "samePlanOnReplay": true,
+      "journalBeforeRestart": [
+        {
+          "index": 0,
+          "entry_type": "Command: Input",
+          "name": ""
+        },
+        {
+          "index": 1,
+          "entry_type": "Command: Run",
+          "name": "prepare-ticket"
+        },
+        {
+          "index": 2,
+          "entry_type": "Notification: Run"
+        },
+        {
+          "index": 3,
+          "entry_type": "Command: SetState",
+          "name": ""
+        },
+        {
+          "index": 4,
+          "entry_type": "Command: GetPromise",
+          "name": ""
+        }
+      ],
+      "journalUnchangedAfterRestartBeforeDecision": true,
+      "journalNamesAfterDecision": [
+        "prepare-ticket"
+      ],
+      "finalPhase": "rejected",
+      "assignmentRows": 0
+    }
+  ]
+}

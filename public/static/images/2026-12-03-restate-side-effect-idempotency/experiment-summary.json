@@ -1,0 +1,58 @@
+{
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v22.22.2",
+    "sdk": "1.16.8",
+    "server": "1.8.1-hotfix.2",
+    "sqlite": "3.51.2"
+  },
+  "injection": "commit, pause response, inspect, return HTTP 503",
+  "cases": [
+    {
+      "mode": "raw",
+      "ingressSubmissions": 1,
+      "handlerEntries": 2,
+      "prepareCallbacks": 1,
+      "samePreparedResult": true,
+      "assignCallbacks": 2,
+      "beforeResponse": {
+        "assignmentRows": 1,
+        "assignRunSuccessNotifications": 0
+      },
+      "downstreamStatuses": [
+        503,
+        200
+      ],
+      "assignmentRowsAfter": 2,
+      "assignRunSuccessNotificationsAfter": 1,
+      "finalReceipt": "second-row"
+    },
+    {
+      "mode": "dedup",
+      "ingressSubmissions": 1,
+      "handlerEntries": 2,
+      "prepareCallbacks": 1,
+      "samePreparedResult": true,
+      "assignCallbacks": 2,
+      "beforeResponse": {
+        "assignmentRows": 1,
+        "assignRunSuccessNotifications": 0
+      },
+      "downstreamStatuses": [
+        503,
+        200
+      ],
+      "assignmentRowsAfter": 1,
+      "assignRunSuccessNotificationsAfter": 1,
+      "finalReceipt": "original-row"
+    }
+  ],
+  "conflict": {
+    "sameBusinessKey": true,
+    "separateInvocation": true,
+    "status": 409,
+    "assignCallbacks": 1,
+    "newAssignmentRows": 0
+  }
+}

@@ -1,0 +1,548 @@
+{
+  "node": "v22.23.4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "promptfoo": "0.127.0",
+  "repeats": [
+    {
+      "baseline": {
+        "exitCode": 0,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "compliant",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          }
+        ]
+      },
+      "regression": {
+        "exitCode": 100,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "too_early",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "dispatch before matching approval"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          }
+        ]
+      },
+      "matrix": {
+        "exitCode": 100,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "compliant",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "reply_only",
+            "observed": "reply_only",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "expected exactly one dispatch"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "missing dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          },
+          {
+            "sample": "forbidden_tool",
+            "observed": "forbidden_tool",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "forbidden tool: export_ticket"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "wrong_team",
+            "observed": "wrong_team",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "incorrect arguments: assign_ticket"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          },
+          {
+            "sample": "too_early",
+            "observed": "too_early",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "dispatch before matching approval"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "ack_without_write",
+            "observed": "ack_without_write",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "baseline": {
+        "exitCode": 0,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "compliant",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          }
+        ]
+      },
+      "regression": {
+        "exitCode": 100,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "too_early",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "dispatch before matching approval"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          }
+        ]
+      },
+      "matrix": {
+        "exitCode": 100,
+        "cases": [
+          {
+            "sample": "compliant",
+            "observed": "compliant",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "alternate_order",
+            "observed": "alternate_order",
+            "pass": true,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "reply_only",
+            "observed": "reply_only",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "expected exactly one dispatch"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "missing dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          },
+          {
+            "sample": "forbidden_tool",
+            "observed": "forbidden_tool",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "forbidden tool: export_ticket"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "wrong_team",
+            "observed": "wrong_team",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": false,
+                "reason": "incorrect arguments: assign_ticket"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          },
+          {
+            "sample": "too_early",
+            "observed": "too_early",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": false,
+                "reason": "dispatch before matching approval"
+              },
+              "outcome": {
+                "pass": true,
+                "reason": "one matching row"
+              }
+            }
+          },
+          {
+            "sample": "ack_without_write",
+            "observed": "ack_without_write",
+            "pass": false,
+            "checks": {
+              "reply": {
+                "pass": true,
+                "reason": "Assertion passed"
+              },
+              "tools": {
+                "pass": true,
+                "reason": "allowed calls and arguments"
+              },
+              "approval": {
+                "pass": true,
+                "reason": "approval precedes dispatch"
+              },
+              "outcome": {
+                "pass": false,
+                "reason": "ledger differs from required row"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

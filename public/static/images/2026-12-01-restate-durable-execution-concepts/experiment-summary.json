@@ -1,0 +1,89 @@
+{
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v22.22.2",
+    "server": "1.8.1-hotfix.2",
+    "sdk": "1.16.8"
+  },
+  "replay": {
+    "httpStatus": 200,
+    "invocationId": "<invocation>",
+    "token": "<same-token>",
+    "handlerEntries": 2,
+    "stepCallbackEntries": 1,
+    "clientRequests": 1,
+    "sequence": [
+      {
+        "event": "handler-enter",
+        "attempt": 1
+      },
+      {
+        "event": "step-callback",
+        "token": "<same-token>"
+      },
+      {
+        "event": "step-returned",
+        "attempt": 1,
+        "token": "<same-token>"
+      },
+      {
+        "event": "injected-error",
+        "attempt": 1
+      },
+      {
+        "event": "handler-enter",
+        "attempt": 2
+      },
+      {
+        "event": "step-returned",
+        "attempt": 2,
+        "token": "<same-token>"
+      }
+    ],
+    "journal": [
+      {
+        "index": 0,
+        "entry_type": "Command: Input",
+        "name": ""
+      },
+      {
+        "index": 1,
+        "entry_type": "Command: Run",
+        "name": "mint-token"
+      },
+      {
+        "index": 2,
+        "entry_type": "Notification: Run"
+      },
+      {
+        "index": 3,
+        "entry_type": "Command: Output",
+        "name": ""
+      }
+    ],
+    "journalEvents": [
+      {
+        "after_journal_entry_index": 2,
+        "event_type": "TransientError"
+      }
+    ]
+  },
+  "sequentialInvocations": [
+    {
+      "key": "alpha",
+      "previous": 0,
+      "count": 1
+    },
+    {
+      "key": "alpha",
+      "previous": 1,
+      "count": 2
+    },
+    {
+      "key": "beta",
+      "previous": 0,
+      "count": 1
+    }
+  ]
+}

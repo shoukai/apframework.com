@@ -156,16 +156,16 @@ Temporal Durable Execution 可以理解成一组协作关系：**Workflow 写出
 - **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
 - **02**　Temporal 持久执行是什么：Workflow、Activity 与 Replay **（本文）**
 - **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](/blog/essay/2026-11-29-temporal-agent-worker-recovery)
-- **04**　[Temporal 为什么重放 Workflow，却可能重试 Activity？幂等边界逐窗口拆解](/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
-- **05**　Restate 是什么：Journal、Durable Steps、Virtual Object 与 Workflow（计划中）
-- **06**　用 Restate `ctx.run` 做一个可恢复 Agent：从服务重启到人工唤醒（计划中）
-- **07**　Restate 的 Journal 如何重放？`ctx.run`、重试与外部幂等的真实边界（计划中）
-- **08**　Temporal vs Restate：同一 Agent 故障矩阵下比较恢复语义，而非口号（计划中）
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](/blog/essay/2026-12-04-temporal-restate-fault-matrix)
 
 ### 第二部分：Agent 评测与可观测性
 
-- **09**　Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory（计划中）
-- **10**　Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁（计划中）
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
 - **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
 - **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
 - **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）

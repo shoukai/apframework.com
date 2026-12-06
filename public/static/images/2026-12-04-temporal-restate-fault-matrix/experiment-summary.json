@@ -1,0 +1,212 @@
+{
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v22.23.4",
+    "sqlite": "3.53.4",
+    "temporalCli": "1.10.1",
+    "temporalServer": "1.32.2",
+    "temporalSdk": "1.27.0",
+    "restateServer": "1.8.1-hotfix.2",
+    "restateSdk": "1.16.8"
+  },
+  "scope": "kill only the application process; both runtimes and shared mock stay running",
+  "cases": [
+    {
+      "engine": "temporal",
+      "scenario": "baseline",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 1,
+      "httpRequests": 1,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "history": {
+        "prepareTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        },
+        "assignTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        }
+      }
+    },
+    {
+      "engine": "restate",
+      "scenario": "baseline",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 1,
+      "httpRequests": 1,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "journal": {
+        "runCommands": [
+          "prepare-ticket",
+          "assign-ticket"
+        ],
+        "runResults": 2
+      }
+    },
+    {
+      "engine": "temporal",
+      "scenario": "wait-approve",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 1,
+      "httpRequests": 1,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "history": {
+        "prepareTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        },
+        "assignTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        }
+      }
+    },
+    {
+      "engine": "restate",
+      "scenario": "wait-approve",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 1,
+      "httpRequests": 1,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "journal": {
+        "runCommands": [
+          "prepare-ticket",
+          "assign-ticket"
+        ],
+        "runResults": 2
+      }
+    },
+    {
+      "engine": "temporal",
+      "scenario": "wait-reject",
+      "sameExecution": true,
+      "phase": "rejected",
+      "prepareCalls": 1,
+      "assignCalls": 0,
+      "httpRequests": 0,
+      "assignmentRows": 0,
+      "history": {
+        "prepareTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        }
+      }
+    },
+    {
+      "engine": "restate",
+      "scenario": "wait-reject",
+      "sameExecution": true,
+      "phase": "rejected",
+      "prepareCalls": 1,
+      "assignCalls": 0,
+      "httpRequests": 0,
+      "assignmentRows": 0,
+      "journal": {
+        "runCommands": [
+          "prepare-ticket"
+        ],
+        "runResults": 1
+      }
+    },
+    {
+      "engine": "temporal",
+      "scenario": "crash-raw",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 2,
+      "httpRequests": 2,
+      "assignmentRows": 2,
+      "returnedFirstReceipt": false,
+      "rowsBeforeKill": 1,
+      "successRecordedBeforeKill": false,
+      "history": {
+        "prepareTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        },
+        "assignTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 2
+        }
+      }
+    },
+    {
+      "engine": "restate",
+      "scenario": "crash-raw",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 2,
+      "httpRequests": 2,
+      "assignmentRows": 2,
+      "returnedFirstReceipt": false,
+      "rowsBeforeKill": 1,
+      "successRecordedBeforeKill": false,
+      "journal": {
+        "runCommands": [
+          "prepare-ticket",
+          "assign-ticket"
+        ],
+        "runResults": 2
+      }
+    },
+    {
+      "engine": "temporal",
+      "scenario": "crash-dedup",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 2,
+      "httpRequests": 2,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "rowsBeforeKill": 1,
+      "successRecordedBeforeKill": false,
+      "history": {
+        "prepareTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 1
+        },
+        "assignTicket": {
+          "completionCount": 1,
+          "recordedAttempt": 2
+        }
+      }
+    },
+    {
+      "engine": "restate",
+      "scenario": "crash-dedup",
+      "sameExecution": true,
+      "phase": "assigned",
+      "prepareCalls": 1,
+      "assignCalls": 2,
+      "httpRequests": 2,
+      "assignmentRows": 1,
+      "returnedFirstReceipt": true,
+      "rowsBeforeKill": 1,
+      "successRecordedBeforeKill": false,
+      "journal": {
+        "runCommands": [
+          "prepare-ticket",
+          "assign-ticket"
+        ],
+        "runResults": 2
+      }
+    }
+  ]
+}
