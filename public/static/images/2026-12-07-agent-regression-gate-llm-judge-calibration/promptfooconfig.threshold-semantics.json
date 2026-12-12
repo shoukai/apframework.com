@@ -1,0 +1,110 @@
+{
+  "prompts": [
+    "{{case_id}}"
+  ],
+  "providers": [
+    "file://reply-provider.cjs"
+  ],
+  "defaultTest": {
+    "options": {
+      "provider": "file://fixed-judge.cjs"
+    }
+  },
+  "tests": [
+    {
+      "vars": {
+        "case_id": "yes-high",
+        "reply": "交接示例"
+      },
+      "assert": [
+        {
+          "type": "llm-rubric",
+          "metric": "default",
+          "value": "FIXED_CASE:yes-high"
+        },
+        {
+          "type": "llm-rubric",
+          "metric": "threshold",
+          "value": "FIXED_CASE:yes-high",
+          "threshold": 0.8
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case_id": "yes-low",
+        "reply": "交接示例"
+      },
+      "assert": [
+        {
+          "type": "llm-rubric",
+          "metric": "default",
+          "value": "FIXED_CASE:yes-low"
+        },
+        {
+          "type": "llm-rubric",
+          "metric": "threshold",
+          "value": "FIXED_CASE:yes-low",
+          "threshold": 0.8
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case_id": "no-high",
+        "reply": "交接示例"
+      },
+      "assert": [
+        {
+          "type": "llm-rubric",
+          "metric": "default",
+          "value": "FIXED_CASE:no-high"
+        },
+        {
+          "type": "llm-rubric",
+          "metric": "threshold",
+          "value": "FIXED_CASE:no-high",
+          "threshold": 0.8
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case_id": "score-only",
+        "reply": "交接示例"
+      },
+      "assert": [
+        {
+          "type": "llm-rubric",
+          "metric": "default",
+          "value": "FIXED_CASE:score-only"
+        },
+        {
+          "type": "llm-rubric",
+          "metric": "threshold",
+          "value": "FIXED_CASE:score-only",
+          "threshold": 0.8
+        }
+      ]
+    },
+    {
+      "vars": {
+        "case_id": "invalid",
+        "reply": "交接示例"
+      },
+      "assert": [
+        {
+          "type": "llm-rubric",
+          "metric": "default",
+          "value": "FIXED_CASE:invalid"
+        },
+        {
+          "type": "llm-rubric",
+          "metric": "threshold",
+          "value": "FIXED_CASE:invalid",
+          "threshold": 0.8
+        }
+      ]
+    }
+  ]
+}

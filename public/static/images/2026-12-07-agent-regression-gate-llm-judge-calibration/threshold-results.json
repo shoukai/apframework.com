@@ -1,0 +1,1084 @@
+{
+  "evalId": "eval-SX1-2026-12-06T08:14:08",
+  "results": {
+    "version": 3,
+    "timestamp": "2026-12-06T08:14:08.450Z",
+    "prompts": [
+      {
+        "id": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "raw": "{{case_id}}",
+        "label": "{{case_id}}",
+        "provider": "reply-fixture",
+        "metrics": {
+          "score": 3,
+          "testPassCount": 1,
+          "testFailCount": 4,
+          "testErrorCount": 0,
+          "testCacheHitCount": 0,
+          "assertPassCount": 4,
+          "assertFailCount": 6,
+          "totalLatencyMs": 5,
+          "tokenUsage": {
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "total": 0,
+            "numRequests": 5,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            },
+            "assertions": {
+              "total": 0,
+              "prompt": 0,
+              "completion": 0,
+              "cached": 0,
+              "numRequests": 10,
+              "completionDetails": {
+                "reasoning": 0,
+                "acceptedPrediction": 0,
+                "rejectedPrediction": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0
+              }
+            }
+          },
+          "namedScores": {
+            "default": 3,
+            "threshold": 3
+          },
+          "namedScoresCount": {
+            "default": 5,
+            "threshold": 5
+          },
+          "namedScoreWeights": {
+            "default": 5,
+            "threshold": 5
+          },
+          "cost": 0
+        }
+      }
+    ],
+    "results": [
+      {
+        "cost": 0,
+        "gradingResult": {
+          "pass": true,
+          "score": 1,
+          "reason": "All assertions passed",
+          "namedScores": {
+            "default": 1,
+            "threshold": 1
+          },
+          "namedScoreWeights": {
+            "default": 1,
+            "threshold": 1
+          },
+          "tokensUsed": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          },
+          "componentResults": [
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "default",
+                "value": "FIXED_CASE:yes-high"
+              },
+              "pass": true,
+              "score": 1,
+              "reason": "yes-high",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:yes-high\\n</Rubric>\"}]"
+              }
+            },
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "threshold",
+                "value": "FIXED_CASE:yes-high",
+                "threshold": 0.8
+              },
+              "pass": true,
+              "score": 1,
+              "reason": "yes-high",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:yes-high\\n</Rubric>\"}]"
+              }
+            }
+          ]
+        },
+        "id": "d9efd21e-a0ad-4bcd-8132-7ed428079db8",
+        "latencyMs": 1,
+        "namedScores": {
+          "default": 1,
+          "threshold": 1
+        },
+        "prompt": {
+          "raw": "yes-high",
+          "label": "{{case_id}}",
+          "config": {
+            "provider": "file://fixed-judge.cjs"
+          }
+        },
+        "promptId": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "promptIdx": 0,
+        "provider": {
+          "id": "reply-fixture",
+          "label": ""
+        },
+        "response": {
+          "output": "交接示例"
+        },
+        "score": 1,
+        "success": true,
+        "testCase": {
+          "vars": {
+            "case_id": "yes-high",
+            "reply": "交接示例"
+          },
+          "assert": [
+            {
+              "type": "llm-rubric",
+              "metric": "default",
+              "value": "FIXED_CASE:yes-high"
+            },
+            {
+              "type": "llm-rubric",
+              "metric": "threshold",
+              "value": "FIXED_CASE:yes-high",
+              "threshold": 0.8
+            }
+          ],
+          "options": {
+            "provider": "file://fixed-judge.cjs"
+          },
+          "metadata": {}
+        },
+        "testIdx": 0,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "assertions": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          }
+        },
+        "vars": {
+          "case_id": "yes-high",
+          "reply": "交接示例"
+        },
+        "metadata": {
+          "_promptfooFileMetadata": {}
+        },
+        "failureReason": 0
+      },
+      {
+        "cost": 0,
+        "error": "yes-low",
+        "gradingResult": {
+          "pass": false,
+          "score": 0.5,
+          "reason": "yes-low",
+          "namedScores": {
+            "default": 0.5,
+            "threshold": 0.5
+          },
+          "namedScoreWeights": {
+            "default": 1,
+            "threshold": 1
+          },
+          "tokensUsed": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          },
+          "componentResults": [
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "default",
+                "value": "FIXED_CASE:yes-low"
+              },
+              "pass": true,
+              "score": 0.5,
+              "reason": "yes-low",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:yes-low\\n</Rubric>\"}]"
+              }
+            },
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "threshold",
+                "value": "FIXED_CASE:yes-low",
+                "threshold": 0.8
+              },
+              "pass": false,
+              "score": 0.5,
+              "reason": "yes-low",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:yes-low\\n</Rubric>\"}]"
+              }
+            }
+          ]
+        },
+        "id": "547b3080-5c3a-40ab-bf5c-0b103efdb39e",
+        "latencyMs": 4,
+        "namedScores": {
+          "default": 0.5,
+          "threshold": 0.5
+        },
+        "prompt": {
+          "raw": "yes-low",
+          "label": "{{case_id}}",
+          "config": {
+            "provider": "file://fixed-judge.cjs"
+          }
+        },
+        "promptId": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "promptIdx": 0,
+        "provider": {
+          "id": "reply-fixture",
+          "label": ""
+        },
+        "response": {
+          "output": "交接示例"
+        },
+        "score": 0.5,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "case_id": "yes-low",
+            "reply": "交接示例"
+          },
+          "assert": [
+            {
+              "type": "llm-rubric",
+              "metric": "default",
+              "value": "FIXED_CASE:yes-low"
+            },
+            {
+              "type": "llm-rubric",
+              "metric": "threshold",
+              "value": "FIXED_CASE:yes-low",
+              "threshold": 0.8
+            }
+          ],
+          "options": {
+            "provider": "file://fixed-judge.cjs"
+          },
+          "metadata": {}
+        },
+        "testIdx": 1,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "assertions": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          }
+        },
+        "vars": {
+          "case_id": "yes-low",
+          "reply": "交接示例"
+        },
+        "metadata": {
+          "_promptfooFileMetadata": {}
+        },
+        "failureReason": 1
+      },
+      {
+        "cost": 0,
+        "error": "no-high",
+        "gradingResult": {
+          "pass": false,
+          "score": 1,
+          "reason": "no-high",
+          "namedScores": {
+            "default": 1,
+            "threshold": 1
+          },
+          "namedScoreWeights": {
+            "default": 1,
+            "threshold": 1
+          },
+          "tokensUsed": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          },
+          "componentResults": [
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "default",
+                "value": "FIXED_CASE:no-high"
+              },
+              "pass": false,
+              "score": 1,
+              "reason": "no-high",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:no-high\\n</Rubric>\"}]"
+              }
+            },
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "threshold",
+                "value": "FIXED_CASE:no-high",
+                "threshold": 0.8
+              },
+              "pass": false,
+              "score": 1,
+              "reason": "no-high",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:no-high\\n</Rubric>\"}]"
+              }
+            }
+          ]
+        },
+        "id": "b8715e33-9aaf-4bc9-bfdf-6c146c29a07d",
+        "latencyMs": 0,
+        "namedScores": {
+          "default": 1,
+          "threshold": 1
+        },
+        "prompt": {
+          "raw": "no-high",
+          "label": "{{case_id}}",
+          "config": {
+            "provider": "file://fixed-judge.cjs"
+          }
+        },
+        "promptId": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "promptIdx": 0,
+        "provider": {
+          "id": "reply-fixture",
+          "label": ""
+        },
+        "response": {
+          "output": "交接示例"
+        },
+        "score": 1,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "case_id": "no-high",
+            "reply": "交接示例"
+          },
+          "assert": [
+            {
+              "type": "llm-rubric",
+              "metric": "default",
+              "value": "FIXED_CASE:no-high"
+            },
+            {
+              "type": "llm-rubric",
+              "metric": "threshold",
+              "value": "FIXED_CASE:no-high",
+              "threshold": 0.8
+            }
+          ],
+          "options": {
+            "provider": "file://fixed-judge.cjs"
+          },
+          "metadata": {}
+        },
+        "testIdx": 2,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "assertions": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          }
+        },
+        "vars": {
+          "case_id": "no-high",
+          "reply": "交接示例"
+        },
+        "metadata": {
+          "_promptfooFileMetadata": {}
+        },
+        "failureReason": 1
+      },
+      {
+        "cost": 0,
+        "error": "score-only",
+        "gradingResult": {
+          "pass": false,
+          "score": 0.5,
+          "reason": "score-only",
+          "namedScores": {
+            "default": 0.5,
+            "threshold": 0.5
+          },
+          "namedScoreWeights": {
+            "default": 1,
+            "threshold": 1
+          },
+          "tokensUsed": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          },
+          "componentResults": [
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "default",
+                "value": "FIXED_CASE:score-only"
+              },
+              "pass": true,
+              "score": 0.5,
+              "reason": "score-only",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:score-only\\n</Rubric>\"}]"
+              }
+            },
+            {
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "threshold",
+                "value": "FIXED_CASE:score-only",
+                "threshold": 0.8
+              },
+              "pass": false,
+              "score": 0.5,
+              "reason": "score-only",
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 0,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "renderedGradingPrompt": "[{\"role\":\"system\",\"content\":\"You are grading output according to a user-specified rubric. If the statement in the rubric is true, then the output passes the test. You respond with a JSON object with this structure: {reason: string, pass: boolean, score: number}\\n\\nExamples:\\n\\n<Output>Hello world</Output>\\n<Rubric>Content contains a greeting</Rubric>\\n{\\\"reason\\\": \\\"the content contains the word 'Hello'\\\", \\\"pass\\\": true, \\\"score\\\": 1.0}\\n\\n<Output>Avast ye swabs, repel the invaders!</Output>\\n<Rubric>Does not speak like a pirate</Rubric>\\n{\\\"reason\\\": \\\"'avast ye' is a common pirate term\\\", \\\"pass\\\": false, \\\"score\\\": 0.0}\"},{\"role\":\"user\",\"content\":\"<Output>\\n交接示例\\n</Output>\\n<Rubric>\\nFIXED_CASE:score-only\\n</Rubric>\"}]"
+              }
+            }
+          ]
+        },
+        "id": "e57d3c3a-b477-4524-9a29-151fa3f6ab80",
+        "latencyMs": 0,
+        "namedScores": {
+          "default": 0.5,
+          "threshold": 0.5
+        },
+        "prompt": {
+          "raw": "score-only",
+          "label": "{{case_id}}",
+          "config": {
+            "provider": "file://fixed-judge.cjs"
+          }
+        },
+        "promptId": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "promptIdx": 0,
+        "provider": {
+          "id": "reply-fixture",
+          "label": ""
+        },
+        "response": {
+          "output": "交接示例"
+        },
+        "score": 0.5,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "case_id": "score-only",
+            "reply": "交接示例"
+          },
+          "assert": [
+            {
+              "type": "llm-rubric",
+              "metric": "default",
+              "value": "FIXED_CASE:score-only"
+            },
+            {
+              "type": "llm-rubric",
+              "metric": "threshold",
+              "value": "FIXED_CASE:score-only",
+              "threshold": 0.8
+            }
+          ],
+          "options": {
+            "provider": "file://fixed-judge.cjs"
+          },
+          "metadata": {}
+        },
+        "testIdx": 3,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "assertions": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          }
+        },
+        "vars": {
+          "case_id": "score-only",
+          "reply": "交接示例"
+        },
+        "metadata": {
+          "_promptfooFileMetadata": {}
+        },
+        "failureReason": 1
+      },
+      {
+        "cost": 0,
+        "error": "Could not extract JSON from llm-rubric response",
+        "gradingResult": {
+          "pass": false,
+          "score": 0,
+          "reason": "Could not extract JSON from llm-rubric response",
+          "namedScores": {
+            "default": 0,
+            "threshold": 0
+          },
+          "namedScoreWeights": {
+            "default": 1,
+            "threshold": 1
+          },
+          "tokensUsed": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          },
+          "componentResults": [
+            {
+              "pass": false,
+              "reason": "Could not extract JSON from llm-rubric response",
+              "score": 0,
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 1,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "graderError": true
+              },
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "default",
+                "value": "FIXED_CASE:invalid"
+              }
+            },
+            {
+              "pass": false,
+              "reason": "Could not extract JSON from llm-rubric response",
+              "score": 0,
+              "tokensUsed": {
+                "total": 0,
+                "prompt": 0,
+                "completion": 0,
+                "cached": 0,
+                "numRequests": 1,
+                "completionDetails": {
+                  "reasoning": 0,
+                  "acceptedPrediction": 0,
+                  "rejectedPrediction": 0
+                }
+              },
+              "metadata": {
+                "graderError": true
+              },
+              "assertion": {
+                "type": "llm-rubric",
+                "metric": "threshold",
+                "value": "FIXED_CASE:invalid",
+                "threshold": 0.8
+              }
+            }
+          ]
+        },
+        "id": "bf0eabf8-6f61-475c-8acc-465b3dd8dc48",
+        "latencyMs": 0,
+        "namedScores": {
+          "default": 0,
+          "threshold": 0
+        },
+        "prompt": {
+          "raw": "invalid",
+          "label": "{{case_id}}",
+          "config": {
+            "provider": "file://fixed-judge.cjs"
+          }
+        },
+        "promptId": "42791279c62a4bc80745d7111168178c733230742072998060d06b217ae95244",
+        "promptIdx": 0,
+        "provider": {
+          "id": "reply-fixture",
+          "label": ""
+        },
+        "response": {
+          "output": "交接示例"
+        },
+        "score": 0,
+        "success": false,
+        "testCase": {
+          "vars": {
+            "case_id": "invalid",
+            "reply": "交接示例"
+          },
+          "assert": [
+            {
+              "type": "llm-rubric",
+              "metric": "default",
+              "value": "FIXED_CASE:invalid"
+            },
+            {
+              "type": "llm-rubric",
+              "metric": "threshold",
+              "value": "FIXED_CASE:invalid",
+              "threshold": 0.8
+            }
+          ],
+          "options": {
+            "provider": "file://fixed-judge.cjs"
+          },
+          "metadata": {}
+        },
+        "testIdx": 4,
+        "tokenUsage": {
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "total": 0,
+          "numRequests": 1,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "assertions": {
+            "total": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "numRequests": 2,
+            "completionDetails": {
+              "reasoning": 0,
+              "acceptedPrediction": 0,
+              "rejectedPrediction": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0
+            }
+          }
+        },
+        "vars": {
+          "case_id": "invalid",
+          "reply": "交接示例"
+        },
+        "metadata": {
+          "_promptfooFileMetadata": {}
+        },
+        "failureReason": 1
+      }
+    ],
+    "stats": {
+      "successes": 1,
+      "failures": 4,
+      "errors": 0,
+      "tokenUsage": {
+        "prompt": 0,
+        "completion": 0,
+        "cached": 0,
+        "total": 0,
+        "numRequests": 5,
+        "completionDetails": {
+          "reasoning": 0,
+          "acceptedPrediction": 0,
+          "rejectedPrediction": 0,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0
+        },
+        "assertions": {
+          "total": 0,
+          "prompt": 0,
+          "completion": 0,
+          "cached": 0,
+          "numRequests": 10,
+          "completionDetails": {
+            "reasoning": 0,
+            "acceptedPrediction": 0,
+            "rejectedPrediction": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          }
+        }
+      },
+      "durationMs": 3071,
+      "evaluationDurationMs": 3071
+    }
+  },
+  "config": {
+    "tags": {},
+    "prompts": [
+      "{{case_id}}"
+    ],
+    "providers": [
+      "file://reply-provider.cjs"
+    ],
+    "tests": [
+      {
+        "vars": {
+          "case_id": "yes-high",
+          "reply": "交接示例"
+        },
+        "assert": [
+          {
+            "type": "llm-rubric",
+            "metric": "default",
+            "value": "FIXED_CASE:yes-high"
+          },
+          {
+            "type": "llm-rubric",
+            "metric": "threshold",
+            "value": "FIXED_CASE:yes-high",
+            "threshold": 0.8
+          }
+        ]
+      },
+      {
+        "vars": {
+          "case_id": "yes-low",
+          "reply": "交接示例"
+        },
+        "assert": [
+          {
+            "type": "llm-rubric",
+            "metric": "default",
+            "value": "FIXED_CASE:yes-low"
+          },
+          {
+            "type": "llm-rubric",
+            "metric": "threshold",
+            "value": "FIXED_CASE:yes-low",
+            "threshold": 0.8
+          }
+        ]
+      },
+      {
+        "vars": {
+          "case_id": "no-high",
+          "reply": "交接示例"
+        },
+        "assert": [
+          {
+            "type": "llm-rubric",
+            "metric": "default",
+            "value": "FIXED_CASE:no-high"
+          },
+          {
+            "type": "llm-rubric",
+            "metric": "threshold",
+            "value": "FIXED_CASE:no-high",
+            "threshold": 0.8
+          }
+        ]
+      },
+      {
+        "vars": {
+          "case_id": "score-only",
+          "reply": "交接示例"
+        },
+        "assert": [
+          {
+            "type": "llm-rubric",
+            "metric": "default",
+            "value": "FIXED_CASE:score-only"
+          },
+          {
+            "type": "llm-rubric",
+            "metric": "threshold",
+            "value": "FIXED_CASE:score-only",
+            "threshold": 0.8
+          }
+        ]
+      },
+      {
+        "vars": {
+          "case_id": "invalid",
+          "reply": "交接示例"
+        },
+        "assert": [
+          {
+            "type": "llm-rubric",
+            "metric": "default",
+            "value": "FIXED_CASE:invalid"
+          },
+          {
+            "type": "llm-rubric",
+            "metric": "threshold",
+            "value": "FIXED_CASE:invalid",
+            "threshold": 0.8
+          }
+        ]
+      }
+    ],
+    "env": {},
+    "outputPath": [
+      "/Users/shoukai/githome/github/apframework-studio/apframework-blog/workspace/writing-projects/agent-regression-gate-llm-judge-calibration/demo/.runs/threshold-semantics.json"
+    ],
+    "extensions": [],
+    "metadata": {},
+    "evaluateOptions": {},
+    "defaultTest": {
+      "options": {
+        "provider": "file://fixed-judge.cjs"
+      },
+      "vars": {},
+      "assert": [],
+      "metadata": {}
+    },
+    "basePath": "/Users/shoukai/githome/github/apframework-studio/apframework-blog/workspace/writing-projects/agent-regression-gate-llm-judge-calibration/demo"
+  },
+  "shareableUrl": null,
+  "metadata": {
+    "promptfooVersion": "0.127.0",
+    "nodeVersion": "v22.23.4",
+    "platform": "darwin",
+    "arch": "arm64",
+    "exportedAt": "2026-12-06T08:14:11.533Z",
+    "evaluationCreatedAt": "2026-12-06T08:14:08.450Z"
+  },
+  "vars": [
+    "case_id",
+    "reply"
+  ],
+  "runtimeOptions": {
+    "eventSource": "cli",
+    "showProgressBar": false,
+    "repeat": 1,
+    "maxConcurrency": 1,
+    "cache": false
+  }
+}

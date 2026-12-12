@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 440" role="img" aria-labelledby="title desc">
+  <title id="title">Agent 可靠性证据分层</title>
+  <desc id="desc">同一工单流程产生运行时历史、工具轨迹、业务账本和 OpenTelemetry trace 四类互补证据。</desc>
+  <defs>
+    <style>
+      .bg { fill: #fbfaf7; }
+      .card { fill: #ffffff; stroke: #d8e0e2; stroke-width: 2; }
+      .muted { fill: #63717c; font: 17px system-ui, sans-serif; }
+      .head { fill: #253746; font: 700 20px system-ui, sans-serif; }
+      .body { fill: #435461; font: 16px system-ui, sans-serif; }
+      .line { fill: none; stroke: #83a9b5; stroke-width: 3; }
+      .node { fill: #e89c42; }
+      .icon { fill: none; stroke: #4f8fa4; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+      .accent { fill: #f4b35f; }
+    </style>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1000" height="440" rx="20"/>
+  <rect class="card" x="30" y="150" width="185" height="140" rx="18"/>
+  <circle class="accent" cx="75" cy="197" r="20"/>
+  <path class="icon" d="M75 185v13m0 9v1" stroke="#fff"/>
+  <text class="head" x="108" y="197">工单任务</text>
+  <text class="body" x="55" y="248">审批 → 分派 → 回执</text>
+  <text class="muted" x="55" y="274">同一业务流程</text>
+
+  <path class="line" d="M215 220h74M289 220V74h82M289 220v-49h82M289 220v49h82M289 220v146h82"/>
+  <circle class="node" cx="289" cy="220" r="8"/>
+
+  <rect class="card" x="370" y="28" width="590" height="92" rx="16"/>
+  <path class="icon" d="M406 56h30v42h-30zM413 48h16v8m-16 8h16m-16 8h16m-16 8h12"/>
+  <text class="head" x="465" y="63">运行时历史</text>
+  <text class="body" x="465" y="91">流程记录到哪一步？从哪里恢复？</text>
+
+  <rect class="card" x="370" y="132" width="590" height="92" rx="16"/>
+  <path class="icon" d="M403 157h26m-26 18h40m-40 18h32"/>
+  <circle cx="438" cy="157" r="5" fill="#4f8fa4"/><circle cx="449" cy="175" r="5" fill="#4f8fa4"/><circle cx="438" cy="193" r="5" fill="#4f8fa4"/>
+  <text class="head" x="465" y="167">工具轨迹 / 评测</text>
+  <text class="body" x="465" y="195">调用了什么？参数和顺序合规吗？</text>
+
+  <rect class="card" x="370" y="236" width="590" height="92" rx="16"/>
+  <ellipse cx="419" cy="257" rx="18" ry="7" fill="#a4b3c3"/><path d="M401 257v34c0 9 36 9 36 0v-34" fill="#dce3eb" stroke="#71869a" stroke-width="3"/><path d="M401 270c0 9 36 9 36 0m-36 12c0 9 36 9 36 0" fill="none" stroke="#71869a" stroke-width="3"/>
+  <text class="head" x="465" y="271">业务账本 / Outcome</text>
+  <text class="body" x="465" y="299">状态真的写入了吗？最终留下几笔？</text>
+
+  <rect class="card" x="370" y="340" width="590" height="78" rx="16"/>
+  <circle cx="405" cy="379" r="8" fill="#e89c42"/><circle cx="439" cy="362" r="8" fill="#e89c42"/><circle cx="439" cy="396" r="8" fill="#e89c42"/><path d="M413 375l18-10m-18 18 18 10" stroke="#e89c42" stroke-width="4"/>
+  <text class="head" x="465" y="374">OTel Trace</text>
+  <text class="body" x="465" y="400">已采集的 span 如何关联、耗时、报错？</text>
+</svg>

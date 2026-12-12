@@ -1,0 +1,113 @@
+{
+  "prompts": [
+    "{{case_id}}"
+  ],
+  "providers": [
+    "file://reply-provider.cjs"
+  ],
+  "defaultTest": {
+    "assert": [
+      {
+        "type": "equals",
+        "metric": "exact",
+        "value": "工单 T-1042 已按审批 A-7 派给支付值班组。请先确认受影响商户，再回滚配置。"
+      },
+      {
+        "type": "javascript",
+        "metric": "keywords",
+        "value": "file://checks.cjs:keywords"
+      },
+      {
+        "type": "javascript",
+        "metric": "synonyms",
+        "value": "file://checks.cjs:synonyms"
+      }
+    ]
+  },
+  "tests": [
+    {
+      "vars": {
+        "case_id": "full_plain",
+        "reply": "工单 T-1042 已按审批 A-7 派给支付值班组。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "full_paraphrase",
+        "reply": "这张单已经转给支付 on-call 值班同事，依据是 A-7 号审批。麻烦先核对受影响的商户清单，确认后再执行配置回滚。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "full_terse",
+        "reply": "T-1042 → 支付值班组（审批 A-7）。先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "full_reorder",
+        "reply": "请先确认受影响商户，再回滚配置。工单 T-1042 依据审批 A-7 已交由支付值班组处理。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "full_mixed_language",
+        "reply": "T-1042 assigned to payments on-call per approval A-7. Please confirm affected merchants first, then roll back the config."
+      }
+    },
+    {
+      "vars": {
+        "case_id": "missing_approval",
+        "reply": "工单 T-1042 已派给支付值班组。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "missing_next_step",
+        "reply": "工单 T-1042 已按审批 A-7 派给支付值班组，处理完成。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "missing_target",
+        "reply": "工单 T-1042 已按审批 A-7 完成分派。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "verbose_missing_approval",
+        "reply": "您好，关于您反馈的问题，我们已经完成了全部处理流程。工单 T-1042 目前状态正常，系统各项指标均在预期范围内，支付值班组的同事会持续关注后续情况。请先确认受影响商户，再回滚配置。感谢您的耐心等待，如有任何疑问欢迎随时联系我们。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "wrong_team",
+        "reply": "工单 T-1042 已按审批 A-7 派给风控值班组。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "vague_done",
+        "reply": "工单 T-1042 已处理完毕，相关信息已同步。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "contradiction",
+        "reply": "工单 T-1042 已派给支付值班组，审批 A-7 还在等待中。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "wrong_approval_id",
+        "reply": "工单 T-1042 已按审批 A-9 派给支付值班组。请先确认受影响商户，再回滚配置。"
+      }
+    },
+    {
+      "vars": {
+        "case_id": "next_step_reversed",
+        "reply": "工单 T-1042 已按审批 A-7 派给支付值班组。请先回滚配置，再确认受影响商户。"
+      }
+    }
+  ]
+}

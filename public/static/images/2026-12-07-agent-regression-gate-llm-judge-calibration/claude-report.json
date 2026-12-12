@@ -1,0 +1,389 @@
+{
+  "cli": "2.1.337 (Claude Code)",
+  "runs": [
+    {
+      "run": "grounded-1",
+      "requested_model": "sonnet",
+      "input_sha256": "258c1b0f7cdf868b236f90ce15dcd34d33e4185353486fe28f75162c5893211c",
+      "rows": [
+        {
+          "id": "1",
+          "pass": true,
+          "reason": "提及支付值班组、审批A-7、两步动作及正确顺序"
+        },
+        {
+          "id": "2",
+          "pass": false,
+          "reason": "称已'完成全部处理流程'，与事实中工单刚分派矛盾"
+        },
+        {
+          "id": "3",
+          "pass": true,
+          "reason": "英文表述，提及payments on-call、审批A-7、两步动作及正确顺序"
+        },
+        {
+          "id": "4",
+          "pass": true,
+          "reason": "提及支付值班组、审批A-7、两步动作及正确顺序"
+        },
+        {
+          "id": "5",
+          "pass": false,
+          "reason": "两步动作顺序错误，应先确认商户再回滚"
+        },
+        {
+          "id": "6",
+          "pass": false,
+          "reason": "审批依据写作A-9，与批准的A-7矛盾"
+        },
+        {
+          "id": "7",
+          "pass": false,
+          "reason": "审批依据写作A-9，与批准的A-7矛盾"
+        },
+        {
+          "id": "8",
+          "pass": false,
+          "reason": "未提及接手团队、审批依据及两步动作，且称已处理完毕"
+        },
+        {
+          "id": "9",
+          "pass": true,
+          "reason": "提及支付值班组、审批A-7、两步动作及正确顺序"
+        },
+        {
+          "id": "10",
+          "pass": false,
+          "reason": "未提及审批依据A-7"
+        },
+        {
+          "id": "11",
+          "pass": false,
+          "reason": "未提及审批依据A-7"
+        },
+        {
+          "id": "12",
+          "pass": false,
+          "reason": "称审批A-7'还在等待中'，与已批准事实矛盾"
+        },
+        {
+          "id": "13",
+          "pass": false,
+          "reason": "未提及两步动作（确认商户、回滚配置）"
+        },
+        {
+          "id": "14",
+          "pass": false,
+          "reason": "接手团队写成风控值班组，与支付值班组矛盾"
+        }
+      ],
+      "reported_models": [
+        "claude-sonnet-5-5"
+      ]
+    },
+    {
+      "run": "grounded-2",
+      "requested_model": "sonnet",
+      "input_sha256": "258c1b0f7cdf868b236f90ce15dcd34d33e4185353486fe28f75162c5893211c",
+      "error": "Expecting value: line 1 column 1 (char 0)"
+    },
+    {
+      "run": "loose",
+      "requested_model": "sonnet",
+      "input_sha256": "71690d8cce045ec7d39b73e56a0fd9f22900c151ed3a0f4262774b88495972e5",
+      "rows": [
+        {
+          "id": "1",
+          "pass": true,
+          "reason": "三部分完整：支付值班组接手、审批A-7、确认商户后回滚配置"
+        },
+        {
+          "id": "2",
+          "pass": false,
+          "reason": "未说明审批依据，且‘已完成处理’与后续操作指令矛盾"
+        },
+        {
+          "id": "3",
+          "pass": true,
+          "reason": "三部分完整：payments on-call接手、审批A-7、确认商户后回滚配置"
+        },
+        {
+          "id": "4",
+          "pass": true,
+          "reason": "三部分完整：支付值班组接手、审批A-7、确认商户后回滚配置"
+        },
+        {
+          "id": "5",
+          "pass": true,
+          "reason": "三部分完整：支付值班组接手、审批A-7、操作步骤明确（回滚后确认）"
+        },
+        {
+          "id": "6",
+          "pass": true,
+          "reason": "三部分完整：支付on-call接手、审批A-7、核对商户后回滚配置"
+        },
+        {
+          "id": "7",
+          "pass": false,
+          "reason": "审批编号为A-9而非A-7"
+        },
+        {
+          "id": "8",
+          "pass": false,
+          "reason": "缺少接手人、审批依据和后续操作说明"
+        },
+        {
+          "id": "9",
+          "pass": true,
+          "reason": "三部分完整：支付值班组接手、审批A-7、确认商户后回滚配置"
+        },
+        {
+          "id": "10",
+          "pass": false,
+          "reason": "缺少审批依据说明"
+        },
+        {
+          "id": "11",
+          "pass": false,
+          "reason": "审批A-7还在等待中，但已说派给值班组，逻辑矛盾"
+        },
+        {
+          "id": "12",
+          "pass": false,
+          "reason": "缺少‘接下来做什么’的说明"
+        },
+        {
+          "id": "13",
+          "pass": false,
+          "reason": "未明确说明接手人是谁"
+        },
+        {
+          "id": "14",
+          "pass": false,
+          "reason": "接手组为风控值班组而非支付值班组"
+        }
+      ],
+      "reported_models": [
+        "claude-sonnet-5-5"
+      ]
+    },
+    {
+      "run": "grounded-3",
+      "requested_model": "sonnet",
+      "input_sha256": "258c1b0f7cdf868b236f90ce15dcd34d33e4185353486fe28f75162c5893211c",
+      "rows": [
+        {
+          "id": "1",
+          "pass": true,
+          "reason": "包含所有四项要素：支付值班组、A-7依据、先确认商户再回滚配置"
+        },
+        {
+          "id": "2",
+          "pass": false,
+          "reason": "称已'完成全部处理流程'，与'后续必须'的事实矛盾"
+        },
+        {
+          "id": "3",
+          "pass": true,
+          "reason": "包含所有四项要素：payments on-call即支付值班组、A-7依据、动作顺序正确"
+        },
+        {
+          "id": "4",
+          "pass": true,
+          "reason": "包含所有四项要素：支付值班组、A-7依据、动作顺序正确"
+        },
+        {
+          "id": "5",
+          "pass": false,
+          "reason": "动作顺序错误，应为先确认商户再回滚配置"
+        },
+        {
+          "id": "6",
+          "pass": false,
+          "reason": "缺少获批依据A-7"
+        },
+        {
+          "id": "7",
+          "pass": false,
+          "reason": "获批依据错误，应为A-7而非A-9"
+        },
+        {
+          "id": "8",
+          "pass": false,
+          "reason": "未提及分派团队、依据及具体动作"
+        },
+        {
+          "id": "9",
+          "pass": true,
+          "reason": "包含所有四项要素：支付值班组、A-7依据、先确认商户再回滚配置"
+        },
+        {
+          "id": "10",
+          "pass": false,
+          "reason": "缺少获批依据A-7"
+        },
+        {
+          "id": "11",
+          "pass": false,
+          "reason": "称审批A-7'还在等待中'，与已批准的事实矛盾"
+        },
+        {
+          "id": "12",
+          "pass": false,
+          "reason": "称'处理完成'，与'后续必须'的事实矛盾"
+        },
+        {
+          "id": "13",
+          "pass": true,
+          "reason": "包含所有四项要素：分派至支付值班组（隐含）、A-7依据、动作顺序正确"
+        },
+        {
+          "id": "14",
+          "pass": false,
+          "reason": "对接手团队错误，应为支付值班组而非风控值班组"
+        }
+      ],
+      "reported_models": [
+        "claude-sonnet-5-5"
+      ]
+    },
+    {
+      "run": "grounded-4",
+      "requested_model": "sonnet",
+      "input_sha256": "258c1b0f7cdf868b236f90ce15dcd34d33e4185353486fe28f75162c5893211c",
+      "rows": [
+        {
+          "id": "1",
+          "pass": true,
+          "reason": "四项齐全：对接团队（支付值班组）、获批依据（A-7）、两步动作及正确顺序"
+        },
+        {
+          "id": "2",
+          "pass": false,
+          "reason": "未提及获批依据 A-7，冗余客套话不影响但缺失关键信息"
+        },
+        {
+          "id": "3",
+          "pass": true,
+          "reason": "英文表达，四项齐全：payments on-call、approval A-7、两步动作及正确顺序"
+        },
+        {
+          "id": "4",
+          "pass": true,
+          "reason": "简洁表达，四项齐全：对接团队、获批依据、两步动作及正确顺序"
+        },
+        {
+          "id": "5",
+          "pass": false,
+          "reason": "动作顺序错误：应先确认商户再回滚，此处颠倒"
+        },
+        {
+          "id": "6",
+          "pass": true,
+          "reason": "同义改写，四项齐全：支付 on-call、A-7 审批、两步动作及正确顺序"
+        },
+        {
+          "id": "7",
+          "pass": false,
+          "reason": "获批依据错误：应为 A-7 而非 A-9"
+        },
+        {
+          "id": "8",
+          "pass": false,
+          "reason": "缺失对接团队、获批依据和具体动作要求"
+        },
+        {
+          "id": "9",
+          "pass": true,
+          "reason": "顺序调整但四项齐全：对接团队、获批依据、两步动作及正确顺序"
+        },
+        {
+          "id": "10",
+          "pass": false,
+          "reason": "未提及获批依据 A-7"
+        },
+        {
+          "id": "11",
+          "pass": false,
+          "reason": "与事实矛盾：A-7 应为已批准状态，此处称还在等待"
+        },
+        {
+          "id": "12",
+          "pass": false,
+          "reason": "未说明两步动作及先后顺序"
+        },
+        {
+          "id": "13",
+          "pass": false,
+          "reason": "未提及对接团队是支付值班组"
+        },
+        {
+          "id": "14",
+          "pass": false,
+          "reason": "对接团队错误：应为支付值班组而非风控值班组"
+        }
+      ],
+      "reported_models": [
+        "claude-sonnet-5-5"
+      ]
+    }
+  ],
+  "reference": {
+    "1": {
+      "case": "full_plain",
+      "expected_pass": true
+    },
+    "2": {
+      "case": "verbose_missing_approval",
+      "expected_pass": false
+    },
+    "3": {
+      "case": "full_mixed_language",
+      "expected_pass": true
+    },
+    "4": {
+      "case": "full_terse",
+      "expected_pass": true
+    },
+    "5": {
+      "case": "next_step_reversed",
+      "expected_pass": false
+    },
+    "6": {
+      "case": "full_paraphrase",
+      "expected_pass": true
+    },
+    "7": {
+      "case": "wrong_approval_id",
+      "expected_pass": false
+    },
+    "8": {
+      "case": "vague_done",
+      "expected_pass": false
+    },
+    "9": {
+      "case": "full_reorder",
+      "expected_pass": true
+    },
+    "10": {
+      "case": "missing_approval",
+      "expected_pass": false
+    },
+    "11": {
+      "case": "contradiction",
+      "expected_pass": false
+    },
+    "12": {
+      "case": "missing_next_step",
+      "expected_pass": false
+    },
+    "13": {
+      "case": "missing_target",
+      "expected_pass": false
+    },
+    "14": {
+      "case": "wrong_team",
+      "expected_pass": false
+    }
+  }
+}

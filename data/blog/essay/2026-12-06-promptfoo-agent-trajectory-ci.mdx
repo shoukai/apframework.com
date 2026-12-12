@@ -9,7 +9,7 @@ images: ['/static/images/2026-12-06-promptfoo-agent-trajectory-ci/trajectory-gat
 
 <figure className="flex flex-col items-center text-center">
   <a className="block w-full" href="/static/images/2026-12-06-promptfoo-agent-trajectory-ci/trajectory-gate-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-06-promptfoo-agent-trajectory-ci/trajectory-gate-cover.jpg" alt="两条工单路径经过蓝绿色门框，一张橙色工单被拦在门前" /></a>
-  <figcaption className="w-full text-center" align="center">同样是两步换序，是否放行，取决于它有没有改变分派时的审批状态。头图由 GPT Image 2 生成。</figcaption>
+  <figcaption className="w-full text-center" align="center">同样是两步换序，是否放行，取决于它有没有改变分派时的审批状态。</figcaption>
 </figure>
 
 工单 `T-1042` 派给了支付值班组，账本里只有一笔分派。把批准挪到分派之后，用户看到的回复和账本都没变，工单却是在还没获批时派出去的。如果调换的只是两次查询，先查值班组、再查工单，分派时仍然已经获批，这次改动就不该拦。
@@ -108,7 +108,7 @@ return {
 
 ## 3. 把审批规则写成断言
 
-**断言（assertion）**是一项可以判定通过或失败的检查。配置文件把四项检查放进 `defaultTest`，每个用例都跑一遍。`metric` 给报告里的结果起名；实际执行哪个 JavaScript 函数，由冒号后面的导出名决定。
+**断言（assertion）** 是一项可以判定通过或失败的检查。配置文件把四项检查放进 `defaultTest`，每个用例都跑一遍。`metric` 给报告里的结果起名；实际执行哪个 JavaScript 函数，由冒号后面的导出名决定。
 
 ```yaml
 providers: ['file://mock.cjs']
@@ -252,7 +252,7 @@ CI 里的三步也只是把这三件事接起来：
 | 输入会不会变 | 不会，所以结果稳定 | 会，受模型和环境影响 |
 | 能不能发现业务代码改坏 | 不能 | 能 |
 
-“先派后批”可以按同一条规则反复核对：看到分派时还没有对应的批准，这一项就失败。但要判断一段回复有没有把交接事项讲清楚，逐字比对会误判意思相同的说法，换个模型打分也可能得到不同结果。下一篇讨论哪些判断适合直接拦住合并，哪些要先用人工样例校准。
+“先派后批”可以按同一条规则反复核对：看到分派时还没有对应的批准，这一项就失败。但要判断一段回复有没有把交接事项讲清楚，逐字比对会误判意思相同的说法，换个模型打分也可能得到不同结果。接下来读[《Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准》](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)，看哪些判断适合直接拦住合并，哪些要先用预设样本校准。
 
 ## Agent 生产可靠性系列：从执行恢复到行为验证
 
@@ -271,9 +271,9 @@ CI 里的三步也只是把这三件事接起来：
 
 - **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
 - **10**　Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁 **（本文）**
-- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准（计划中）
-- **12**　OpenTelemetry GenAI 约定是什么：span、属性、稳定性与隐私边界（计划中）
-- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏（计划中）
-- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么（计划中）
+- **11**　[Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)
+- **12**　[OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)
+- **13**　[追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
+- **14**　[一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map)
 
 > 计划中的篇目会在对应文章写入博客后补充站内链接。

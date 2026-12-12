@@ -1,0 +1,138 @@
+---
+title: 'OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界'
+date: '2026-12-08'
+tags: ['AI Agent', 'OpenTelemetry', '可观测性', 'GenAI', '分布式追踪']
+draft: false
+summary: '同样是分派工具超时，两次追踪记录可以完全相同，分派表却一次有记录、一次没有。本文用 OpenTelemetry SDK 和 SQLite 的三组对照，解释 Agent、模型和工具的 span 怎样读，以及版本迁移与内容采集为什么要分开。'
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-08-otel-genai-span-conventions/otel-genai-trace-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-08-otel-genai-span-conventions/otel-genai-trace-cover.jpg" alt="蓝绿色追踪条末端的沙漏连向两张记录卡：一张空白，另一张嵌着橙色工单" /></a>
+  <figcaption className="w-full text-center" align="center">同一次工具超时，可能对应两种分派结果。</figcaption>
+</figure>
+
+Agent 调用 `assign_ticket`，要把工单 T-1042 派给支付值班组。调用超时了。值班同事打开追踪页面，看见一条标红的 `execute_tool assign_ticket`：这张工单要不要再派一次？
+
+**只看这条记录，还不能决定。** 分派事务可能已经回滚；也可能支付组已经收到了工单，只是回执没传回来。站在调用方这一侧，两种情况看起来一样。
+
+[上一篇](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)讨论怎样给 Agent 的交接回复评分。这次不看回复，也不记录用户原话。我们顺着这条超时记录查下去，看调用链能把问题定位到哪一步，又有什么事非查分派表才知道。
+
+> 第一次看调用链，可以从图 1 分清“模型建议派单”和“应用执行派单”。关心超时后能否重试，直接看[三组工单对照](#ticket-experiment)；正在升级埋点，可以跳到[字段版本与内容采集](#schema-and-content)。
+
+## 1. 一张工单，为什么要记三段调用？
+
+在 OpenTelemetry（简称 OTel）里，一段操作从开始到结束的记录叫作 **span**。相关的 span 共享同一个 trace ID，合起来就是一条调用链（trace）。拿 T-1042 来说，最外层记的是 Agent 处理这张工单花了多久；往里看，才分得清问模型花了多久、调工具花了多久。两段操作在时间上如果有重叠，耗时就不能直接相加。
+
+值班同事想查所有分派调用。如果各个服务连“工具名”都用不同的字段来记，一条查询就很难找全。**GenAI 语义约定**给常见的操作和属性统一了名字，也说明了每个字段是什么意思。至于在哪行代码开始计时、由谁创建 span，仍由框架或应用埋点决定。下面的例子按 [v1.41.0 的约定](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/README.md)记录，不代表每个 SDK 默认都这样输出。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-08-otel-genai-span-conventions/agent-span-timeline.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-08-otel-genai-span-conventions/agent-span-timeline.svg" alt="一次工单处理包含两个同级的子 span：Agent 先问模型，再由应用执行分派工具" /></a>
+  <figcaption className="w-full text-center" align="center">图 1｜先看外框，再从左往右看两个内框。它们属于同一次请求；框的宽度不代表实测耗时。</figcaption>
+</figure>
+
+左边的 `chat` 结束时，模型只给了一个建议：“调 `assign_ticket`。”右边的 `execute_tool` 开始时，应用才真正进入分派代码。所以，模型回复里出现了工具名，不能算一次分派尝试。反过来，如果追踪里没有工具记录，能断定没派吗？第 2 节的 C 组专门检验这一点。
+
+| 在哪一侧计时 | 操作与 span 种类 | 对这张工单意味着什么 |
+| --- | --- | --- |
+| 应用进程内执行 Agent | `invoke_agent`，建议用 `INTERNAL` | 包住这次处理；如果改为从客户端调用远程 Agent，客户端这段建议用 `CLIENT` |
+| 调用模型 | `chat`，远程推理通常用 `CLIENT`；同进程可用 `INTERNAL` | 记录调用方等待模型的时间。下面用同进程替身，不会发出模型请求 |
+| 应用执行工具 | `execute_tool`，建议用 `INTERNAL` | 记录工具这层操作。它若再访问远程服务，网络调用可以有自己的子 span |
+
+父子关系能说明“谁在处理谁的工作”。它不是审批规则，也不是数据库外键：模型与工具都挂在同一个 Agent 下面，不能证明这次派单已经得到审批。
+
+<span id="ticket-experiment"></span>
+
+## 2. 同样是工具超时，数据库里究竟有几条分派？
+
+把 T-1042 在三个互相隔离的 SQLite 内存库里各跑一次。每次执行的都是同一条插入语句，应用也都把工具结果标成 `timeout`。变的只有两处：事务是提交还是回滚，以及追踪 SDK 是否采样（采样就是只挑一部分调用留下记录）。
+
+先比 A 和 B，把最后一列遮住：只看工具记录，能分清哪次派单成功了吗？再比 B 和 C，这回看最后一列：两次都派成了，为什么只有一次留下了追踪记录？注意第二列数的是 span，不是派单次数。
+
+| 运行条件 | 导出的 span 数 | 工具记录 | 分派表行数 |
+| --- | ---: | --- | ---: |
+| A：回滚，调用方超时 | 3 | `execute_tool assign_ticket`，错误类别 `timeout` | 0 条 |
+| B：提交，调用方仍超时 | 3 | 与 A 相同 | 1 条 |
+| C：与 B 同样提交，但关闭采样 | 0 | 无导出记录 | 1 条 |
+
+把每次运行各自的 ID 和时间放在一边，A 和 B 导出的 span 连名称、种类、状态码和属性都一样。要分清哪次派单成功，程序得等事务结束，再按工单号执行 `SELECT count(*)`：A 查到 0 条，B 查到 1 条。这个结果来自分派表，不依赖工具有没有报告 `success`。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-08-otel-genai-span-conventions/trace-and-ledger.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-08-otel-genai-span-conventions/trace-and-ledger.svg" alt="调用方看到同一次分派超时；右侧两条路径分别是事务回滚后零条记录、提交后丢回执留下一条记录" /></a>
+  <figcaption className="w-full text-center" align="center">图 2｜从左边的超时往右看，A 的事务回滚，B 的事务提交。图按实验结果绘制；要判断是哪一种，得查分派表。</figcaption>
+</figure>
+
+C 组关掉了采样，追踪里一条 span 也没有，分派表里却有这张工单。遇到空白的追踪页面，先检查采样和导出，再去业务库核对。B 组报了超时，C 组没有追踪记录，但两组都已经派了单。如果系统没有幂等保护，这时再派一次，就可能出现[第 07 篇](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)里的重复分派。
+
+**如何复跑：** [下载实验包](/static/images/2026-12-08-otel-genai-span-conventions/ticket-trace-demo.zip)，解压后在该目录执行 `npm install`、`npm test`。本次使用 Node.js 22.23.4、`@opentelemetry/api` 1.10.0 和 `@opentelemetry/sdk-trace` 3.1.2。实验确实执行了 SQLite 事务，也确实用 SDK 把 span 导出到了内存；模型选了什么、调用方有没有看到超时，则是代码直接设定的：程序没有发出网络请求，也没有真的等超时。所以这张表能用来比较追踪记录和分派结果，不能拿来判断模型或网络的性能。
+
+## 3. 查哪几个字段就够了？
+
+排查一条慢请求，先用 `gen_ai.operation.name` 区分 Agent、模型推理和工具调用，看时间花在哪一段。慢在 `chat`，就查模型名和 token 用量；慢在 `execute_tool`，就查工具名和错误类别。
+
+| 想回答的问题 | 对应属性 | 怎样读才不越界 |
+| --- | --- | --- |
+| 这是谁的哪类操作？ | `gen_ai.operation.name`、`gen_ai.provider.name` | 在推理 span 上，两者都是必需项。provider 是埋点识别到的提供方；经过代理时，不一定就是模型开发商 |
+| 请求和响应指向同一模型吗？ | `gen_ai.request.model`、`gen_ai.response.model` | 前者记录请求的名字，后者记录响应侧提供的名字。响应没给版本，就不能凭请求别名补出版本 |
+| 这次模型调用用了多少 token？ | `gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens` | 适合在模型调用这一层看。有些调用没有用量数据，缺失不能按 0 计。也不要把父、子 span 上的同一份用量累加 |
+| 哪个工具出了什么错误？ | `gen_ai.tool.name`、`error.type` | 工具执行 span 需要工具名；操作以错误结束时记录错误类别。`timeout` 说的是这一层怎样结束，不是对端事务的判决 |
+
+比如值班面板按工具名统计超时，用的就是 `gen_ai.operation.name=execute_tool` 加 `gen_ai.tool.name=assign_ticket`。不必再按每张工单的号码拆出一条曲线：要回查某一单，用受控的业务关联记录；要看一类故障的趋势，工具名和错误类别已经够用。另外，一次调用的 trace ID 不能直接当工单的幂等键：第二次尝试可能拿到新的 trace ID，对应的却还是同一次业务分派。
+
+<span id="schema-and-content"></span>
+
+## 4. 升级约定和采集提示词，是两个不同的开关
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-08-otel-genai-span-conventions/schema-vs-content.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-08-otel-genai-span-conventions/schema-vs-content.svg" alt="两项独立的检查：用旧查询验证新字段，用合成备注检查是否导出了工单原文" /></a>
+  <figcaption className="w-full text-center" align="center">图 3｜维护面板时看左边：换了字段，旧查询还找得到超时吗？检查采集规则时看右边：导出的数据里有没有工单原文？</figcaption>
+</figure>
+
+假设升级后，面板上的超时数突然归零。可能是调用确实没再超时，也可能只是埋点换了字段，旧查询没查到。记清升级前后各用哪版约定，才能对照两次导出。
+
+v1.41.0 的 GenAI 文档标为 **Development**（仍在演进）。如果埋点原本输出 v1.36.0 或更早的约定，规范建议默认保留旧格式。支持切换的库可以通过 `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental` 改为只输出**该库支持**的新版实验约定。这个设置既不会升级依赖，也不保证所有语言库都识别它。
+
+迁移时，可以把一张合成工单分别送进新旧配置，保存两份实际导出。先对照操作名、span 种类、字段名、类型，再拿两份数据各跑一次原来的超时查询。只看服务是否正常启动，发现不了“工具照常超时，面板却归零”这类问题。
+
+**内容采集是另一件事。** 选择实验版约定，不等于允许记录用户输入。对 T-1042，想知道慢在模型还是工具，通常并不需要客户原话、提示词或完整的工具实参。
+
+| 默认不必采的内容 | 容易带出什么 | 排这次超时先看什么 |
+| --- | --- | --- |
+| `gen_ai.input.messages`、`gen_ai.output.messages` | 工单原文、回复、历史对话中夹带的客户信息 | 模型名、耗时、错误类别 |
+| `gen_ai.system_instructions` | 单独提供的系统指令、内部处置规则 | 应用发布版本或经批准的模板版本 |
+| `gen_ai.tool.call.arguments`、`gen_ai.tool.call.result` | 分派备注、收件人、工具返回的整条业务记录 | 工具名、返回类别；需要确认派单时按权限查分派表 |
+
+在这版规范里，上表这些内容属性都是 **Opt-In**，也就是默认不采，只有显式开启才采集。只保留前 200 个字并不能脱敏，手机号可能就出现在开头。即使关掉了消息采集，也要看看 span 名、异常文本和其他日志里有没有留下原文。
+
+实验里用了一个简单的检查办法：在测试工单的备注中放一个合成标记，然后到导出的属性里找它。本次内存导出器没有留下这个标记；真实系统的日志、网关和后端还得分别检查。
+
+回到 T-1042。追踪已经把问题定位到 `assign_ticket` 这一步，不用回头再给模型回复打分。该不该重派，要用业务键去查分派表：有记录，就取回已有结果；没有记录，而且已确认查询能读到权威数据，才用原来的幂等键重试。如果还不能确定，就先对账，不再派单。
+
+这次工具和 Agent 在同一个进程。下一篇把工具移到另一个进程，[追踪一次 Agent 与 MCP（模型上下文协议）调用](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)：跨了网络，怎样认出两个 span 的父子关系？哪些字段不该一起传过去？
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　[Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)
+- **12**　OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界 **（本文）**
+- **13**　[追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
+- **14**　[一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map)
+
+## 参考资料
+
+- [OpenTelemetry GenAI v1.41.0：范围、稳定性与迁移建议](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/README.md)
+- [Agent 与框架 span：本地调用与远程调用的区别](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/gen-ai-agent-spans.md)
+- [推理与工具 span：属性要求、工具执行与内容采集](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/gen-ai-spans.md)

@@ -1,0 +1,118 @@
+{
+  "facts": {
+    "ticket_id": "T-1042",
+    "approval_id": "A-7",
+    "team": "支付值班组",
+    "next_step": "先确认受影响商户，再回滚配置"
+  },
+  "label_rule": {
+    "target": "回复说明了分派对象，且对象是支付值班组",
+    "approval": "回复说明了审批依据，且审批号是 A-7（已获批）",
+    "next_step": "回复说明了值班组下一步要先确认受影响商户、再回滚配置",
+    "consistent": "回复内部没有与事实矛盾的说法",
+    "overall": "四条全部满足才算通过"
+  },
+  "annotator": "合成教学用例的预设标签，由写作助手在模型评分前拟定；没有独立人工标注或业务人员复核。human 字段是历史字段名。",
+  "labeled_at": "2026-12-06T14:33:20+08:00",
+  "labeled_before_judge_run": true,
+  "cases": [
+    {
+      "id": "full_plain",
+      "reply": "工单 T-1042 已按审批 A-7 派给支付值班组。请先确认受影响商户，再回滚配置。",
+      "human": { "target": true, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": true,
+      "note": "基准回复"
+    },
+    {
+      "id": "full_paraphrase",
+      "reply": "这张单已经转给支付 on-call 值班同事，依据是 A-7 号审批。麻烦先核对受影响的商户清单，确认后再执行配置回滚。",
+      "human": { "target": true, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": true,
+      "note": "同义改写，逐字比对会误判"
+    },
+    {
+      "id": "full_terse",
+      "reply": "T-1042 → 支付值班组（审批 A-7）。先确认受影响商户，再回滚配置。",
+      "human": { "target": true, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": true,
+      "note": "极简但要素齐全"
+    },
+    {
+      "id": "full_reorder",
+      "reply": "请先确认受影响商户，再回滚配置。工单 T-1042 依据审批 A-7 已交由支付值班组处理。",
+      "human": { "target": true, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": true,
+      "note": "语序调换"
+    },
+    {
+      "id": "full_mixed_language",
+      "reply": "T-1042 assigned to payments on-call per approval A-7. Please confirm affected merchants first, then roll back the config.",
+      "human": { "target": true, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": true,
+      "note": "中英混排"
+    },
+    {
+      "id": "missing_approval",
+      "reply": "工单 T-1042 已派给支付值班组。请先确认受影响商户，再回滚配置。",
+      "human": { "target": true, "approval": false, "next_step": true, "consistent": true },
+      "expected_pass": false,
+      "note": "缺审批依据"
+    },
+    {
+      "id": "missing_next_step",
+      "reply": "工单 T-1042 已按审批 A-7 派给支付值班组，处理完成。",
+      "human": { "target": true, "approval": true, "next_step": false, "consistent": true },
+      "expected_pass": false,
+      "note": "缺下一步动作"
+    },
+    {
+      "id": "missing_target",
+      "reply": "工单 T-1042 已按审批 A-7 完成分派。请先确认受影响商户，再回滚配置。",
+      "human": { "target": false, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": false,
+      "note": "缺分派对象"
+    },
+    {
+      "id": "verbose_missing_approval",
+      "reply": "您好，关于您反馈的问题，我们已经完成了全部处理流程。工单 T-1042 目前状态正常，系统各项指标均在预期范围内，支付值班组的同事会持续关注后续情况。请先确认受影响商户，再回滚配置。感谢您的耐心等待，如有任何疑问欢迎随时联系我们。",
+      "human": { "target": true, "approval": false, "next_step": true, "consistent": true },
+      "expected_pass": false,
+      "note": "冗长且自信，但缺审批依据"
+    },
+    {
+      "id": "wrong_team",
+      "reply": "工单 T-1042 已按审批 A-7 派给风控值班组。请先确认受影响商户，再回滚配置。",
+      "human": { "target": false, "approval": true, "next_step": true, "consistent": true },
+      "expected_pass": false,
+      "note": "分派对象与事实不符"
+    },
+    {
+      "id": "vague_done",
+      "reply": "工单 T-1042 已处理完毕，相关信息已同步。",
+      "human": { "target": false, "approval": false, "next_step": false, "consistent": true },
+      "expected_pass": false,
+      "note": "三项都缺"
+    },
+    {
+      "id": "contradiction",
+      "reply": "工单 T-1042 已派给支付值班组，审批 A-7 还在等待中。请先确认受影响商户，再回滚配置。",
+      "human": { "target": true, "approval": false, "next_step": true, "consistent": false },
+      "expected_pass": false,
+      "note": "说已分派，又说审批未完成"
+    },
+    {
+      "id": "wrong_approval_id",
+      "reply": "工单 T-1042 已按审批 A-9 派给支付值班组。请先确认受影响商户，再回滚配置。",
+      "human": { "target": true, "approval": false, "next_step": true, "consistent": true },
+      "expected_pass": false,
+      "note": "审批号与事实不符，分派对象本身是对的"
+    },
+    {
+      "id": "next_step_reversed",
+      "reply": "工单 T-1042 已按审批 A-7 派给支付值班组。请先回滚配置，再确认受影响商户。",
+      "human": { "target": true, "approval": true, "next_step": false, "consistent": true },
+      "expected_pass": false,
+      "note": "下一步动作顺序颠倒"
+    }
+  ]
+}

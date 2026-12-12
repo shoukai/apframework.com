@@ -1,0 +1,153 @@
+---
+title: '一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么'
+date: '2026-12-10'
+tags: ['AI Agent', '可靠性', 'Agent 评测', 'OpenTelemetry', '持久执行']
+draft: false
+summary: '流程恢复不等于只写一次，轨迹通过不等于业务落账，Trace 连通也不等于操作成功。本文复用系列中的故障恢复、评测与 OTel 实验，逐项说明四类证据各能回答什么、还有哪些盲区。'
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-10-agent-reliability-evidence-map/agent-reliability-evidence-map-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-10-agent-reliability-evidence-map/agent-reliability-evidence-map-cover.jpg" alt="一张橙色工单经流程节点分流到运行时历史、工具调用、业务账本和追踪记录四类证据卡片" /></a>
+  <figcaption className="w-full text-center" align="center">同一张工单会留下不同用途的证据，排查时不能只盯着一条记录。</figcaption>
+</figure>
+
+把前几篇分别测过的情形放到一个复盘问题里：工单 T-1042 已获批准，Agent 回复“已派给支付值班组”；分派服务写入账本后，应用却在收到回执前退出。重启后，流程继续执行。另一项独立的固定回放样本（事先存好的调用记录，测试时直接读取）通过了 CI，而一次 Trace 实验记录到了调用超时。工单究竟是否派成、请求发了几次、审批顺序是否合规？这些问题还得分别查证。
+
+一个“成功”标记回答不了这些问题。前面的系列分别测试了故障恢复、工具轨迹评测和 OTel 追踪。本篇把对应结果放在一起比较：**运行时历史说明流程记录到哪一步，轨迹评测检查已记录的行为是否符合规则，业务账本反映最终状态，OTel Trace 用于定位已采集到的调用。**四类记录可以互相印证，但不能彼此替代。
+
+本文引用第 08–13 篇各自独立的实验结果，并未把 Temporal、Restate、Promptfoo 和 MCP demo 合成一次端到端联跑。文中的数字仍对应各自的实验场景，不能跨场景解读。
+
+> 正在排查故障，可以先看第 5 节的证据表；关注重试和重复写入，看第 2 节；需要区分轨迹检查与业务结果，看第 3 节；排查 trace 缺口，则看第 4 节。
+
+## 1. 一项任务，四种不同的问题
+
+想象 Agent 接到工单后，先准备处理方案，等待人工批准，再调用分派工具。故障发生时，团队通常会问四类问题：
+
+1. **流程走到哪一步？** 运行时记录了哪些事件、步骤或重试？
+2. **Agent 做法合规吗？** 具选对了吗？参数对吗？批准是否早于分派？
+3. **业务结果是什么？** 最终账本中有没有正确的分派记录，留下几笔？
+4. **请求在哪一段出问题？** Agent、模型、工具服务之间的 trace 是否连通，哪段报错或超时？
+
+这些问题彼此相关，但判断依据不同。运行时历史记录持久执行流程中的事件；轨迹（trajectory）包括一次执行中的工具调用、审批等步骤；Outcome 指任务结束后环境中的业务终态；Trace 则由遥测系统收到的 span 及其父子关系、属性和状态组成。
+
+用一句话对照：运行时历史回答“流程做到哪一步”，轨迹回答“每一步做得对不对”，Outcome 回答“最后到底成了什么”，Trace 回答“这次调用卡在哪一段”。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-10-agent-reliability-evidence-map/evidence-map.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-10-agent-reliability-evidence-map/evidence-map.svg" alt="同一工单流程分流出运行时历史、工具轨迹评测、业务账本和 OpenTelemetry Trace 四类互补证据" /></a>
+  <figcaption className="w-full text-center" align="center">图 1｜同一张工单产生四类证据。它们回答的问题不同，排查时要按问题取用。</figcaption>
+</figure>
+
+Anthropic 的 Agent 评测指南把 transcript（完整交互记录）和 outcome（最终环境状态）分开讨论：Agent 可以在对话中说“预订好了”，是否真的完成预订，还要查环境里的数据库。OpenAI 的 Agent workflow 指南则建议用 trace 诊断单次运行，再把发现的失败转成可重复测试。前者提供评测框架，后者帮助定位问题；业务状态仍需从业务系统核对。
+
+## 2. 流程恢复了，外部请求为什么还是发了两次？
+
+[第 08 篇](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)把同一个审批分派流程分别放进 Temporal 和 Restate。最能说明边界的时刻，不是等待批准，而是分派服务已经写入、响应还没回到应用：此时杀掉应用进程，再重启原流程。下文的故障窗口指的就是这个人为制造的时点。
+
+两个运行时都恢复了各自的原流程。Temporal 的 Event History 和 Restate 的 Journal 保留了流程进度，两者都是运行时给流程记的流水账：每推进一步就追加一条，重启后照着它把流程放回中断处继续跑。但分派服务已经写入，应用没有收到回执（也就是对方处理完的确认），恢复后便再次发起外部调用。原始组中，Temporal 与 Restate 都发出 2 次 HTTP 请求，各留下 2 行业务记录。加入按业务键去重后，请求仍各发出 2 次，但各自账本只留下 1 行，并返回第一次的回执。
+
+| 第 08 篇场景 | 运行时记录 | HTTP 请求 | 分派账本 | 能读出的结论 |
+|---|---|---:|---:|---|
+| 写入后、回包前退出；不去重 | 同一流程恢复，分派步骤重试 | 2 | 2 行 | 执行恢复了，但重复业务写入也发生了 |
+| 同一故障窗口；业务键去重 | 同一流程恢复，分派步骤重试 | 2 | 1 行 | 下游约束挡住了重复记录，不是请求只发了一次 |
+
+请求带上 `Idempotency-Key`（幂等键，即请求里带的一个唯一标识，供服务端识别“这是同一件事的重复请求”），本身并不能阻止重复写入。这个实验里，起作用的是 mock 分派服务的 SQLite 唯一约束和去重处理。三类记录各有分工：运行时历史显示流程为何重试，请求日志记录服务收到几次调用，账本则显示最终留下几笔。把它们统称为“exactly once”，会掩盖差别。
+
+Temporal 官方文档说明，Event History 用于在 Worker 故障后重放 Workflow、恢复执行状态；Activity 的 Retry Policy 则定义 Activity 失败后的再次尝试。Restate 的 `ctx.run` 会持久化非确定操作结果，供流程重放时恢复记录结果。换成直白的说法：Workflow 是“按顺序写下来的步骤”，Activity 是其中可能失败、允许重试的外部动作，Retry Policy 规定它失败后隔多久再试；`ctx.run` 则是把一次外部调用的结果存下来，重放时不再真调一次。它们各自提供持久执行机制，但外部服务是否重复收到请求、是否能按键返回旧结果，仍取决于调用边界和下游实现。
+
+这次本地演练显示，应用恢复后原流程继续执行，分派请求可能重试；服务端去重后，账本从两行变为一行。它没有测试持久运行时自身宕机时的灾备能力或生产集群可用性，也不能证明所有外部副作用都能 exactly-once，或任意下游都会正确实现幂等。
+
+## 3. 轨迹通过了，账本却可能是空的
+
+“工具按顺序调用了”仍然不等于“业务已经做成”。第 09 篇的固定工单样本里有个反例：分派工具返回 `accepted`（表示接口声称已受理），工具和审批顺序检查都通过，但模拟接口没有写入账本。由于账本里没有预期的分派记录，Outcome 检查失败。要确认实际业务结果，还得查账本。
+
+也有相反情况：账本里有正确的一行，轨迹却显示 Agent 还调用了禁用的 `export_ticket`。Outcome 检查可以通过，Tool 检查仍应失败。若 Agent 先分派、后审批，最终账本和参数可能都正确；检查事件顺序，才能发现分派早于对应批准。
+
+| 固定样本 | 最终回复 | 工具 / 轨迹检查 | Outcome（账本） | 说明 |
+|---|---|---|---|---|
+| 回答“已分派”，实际没调用工具 | 通过 | 失败 | 失败 | 回复不是业务结果 |
+| `accepted` 回执，但没有写入 | 通过 | 通过 | 失败 | 工具调用记录不能代替最终状态 |
+| 正确写入，但多调禁用工具 | 通过 | 失败 | 通过 | 正确终态不能抹掉越权行为 |
+| 先分派、后收到批准 | 通过 | 轨迹失败 | 通过 | 最终状态不能证明流程顺序合规 |
+
+[第 10 篇](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)把这些规则放进 Promptfoo 门禁。固定回放中的两条日常样本都以退出码 `0` 结束；把其中一条换成“先派后批”的记录后，门禁返回退出码 `100`。在 CI 里，退出码 `0` 表示断言全部通过，非零值表示有断言失败，`100` 是这套工具约定的失败码。这说明配置的断言识别出了这组预设违规记录，但测试**没有运行待测 Agent**：provider（测试里负责给出待测输出的那一层）读取的始终是固定 JSON。因此，这个结果不能说明 Agent 新版本通过了真实执行测试，也不能说明 CI 核验了业务写入。
+
+第 11 篇的结果也说明，评分规则本身会误报或漏报。在 14 个教学回复中，逐字匹配把 4 个预设合格样本判错；改进后的确定性同义词断言仍漏掉一条自相矛盾的回复。这些数字只适用于该组人工预设样本和指定 judge，不代表通用模型准确率。judge（评分器）就是负责给结果打分的规则或模型：确定性断言靠固定规则判断，LLM Judge 则让模型按提示词打分。轨迹评测只能说明样本是否符合已定义的检查项，不能证明其他错误都不存在。
+
+Anthropic 建议在可能时使用确定性 grader、必要时用模型 grader，并通过人工校准模型判断；也提醒不要把所有任务强行匹配到唯一工具调用顺序，因为可能存在有效替代路径。对本例而言，批准必须早于对应分派是业务约束；两次只读查询谁先谁后则未必重要。
+
+## 4. Trace 连得上，不代表业务成功；Trace 缺席，也不代表没执行
+
+第 12 篇将工具调用超时的 span 与 SQLite 账本并排核对。回滚组和提交组面对的是同一个超时，区别只在远端事务最后有没有提交；两组都导出 3 个 span，工具 span 的状态也都是 `timeout`，但账本分别有 0 行和 1 行。第三组关闭采样后没有导出 span，账本仍有 1 行。
+
+第 13 篇把 Agent 与 MCP 工具服务放在两个进程里。三组实验每组都收到 4 个 span、都留下 1 行分派记录；省略 `traceparent` 的 B 组仍执行了工具，只是服务端 span 另起 trace，整条链按 trace ID 看起来分成两段。C 组主动把合成工具参数写入 span 后，测试备注也出现在接收器收到的 OTLP 数据里。
+
+| 观察到的 Trace | 同时核对的结果 | 能说什么 | 不能说什么 |
+|---|---|---|---|
+| 有 span，状态为 timeout | 账本可能 0 行，也可能 1 行 | 调用这层观察到超时，需要进一步查业务终态 | 不能只凭 timeout 判定远端事务回滚或提交 |
+| trace 没有 span | 第 12 篇关闭采样时仍写入 1 行 | 此次查询没拿到导出的 span | 不能推断业务操作没有发生 |
+| span 都存在，但分成两条 trace | 第 13 篇 B 组仍写入 1 行 | 服务端处理了请求，但上下文没有按预期连起来 | 不能把“链断了”说成“工具没执行” |
+| trace 连通且 span 全 | 同一链路仍需检查账本和约束 | 可定位已采集到的跨服务操作关系 | 不能证明参数正确、审批有效或副作用只发生一次 |
+
+OpenTelemetry 的采样文档把“未采样”定义为未被处理或导出；Collector 的队列、重试和持久存储也存在容量、超时、磁盘等数据丢失条件。这里的采样是指只保留一部分链路记录，用来控制数据量；Collector 是接收、处理并转发遥测数据的中间组件；埋点则是代码里主动记录 span 的位置。因此，缺少 span 至少要先排查埋点、采样、上下文传播和导出路径。即使 trace 完整，它也只记录仪表化代码选择上报的信号：如果没有记录业务写入结果，不能靠 trace 补出账本里的事实。
+
+第 13 篇还用合成备注检查了 span 字段。A 组只记录选定字段，OTLP 数据中没有备注；C 组把完整工具参数写入 span 后，备注也被导出。Trace 的关联关系正常，不代表采集内容就合适；还需检查是否记录了不必要的信息。
+
+## 5. 故障演练时，按问题找证据
+
+如果刚经历“写入后未收到回执”的故障，先查权威业务状态，再回溯请求和流程记录。不要只因 trace 显示错误就重试，也别因为运行时显示流程完成，就认定业务只写入了一次。
+
+| 证据来源 | 最适合回答 | 不足以单独证明 | 建议下一步 |
+|---|---|---|---|
+| Temporal Event History / Restate Journal | 流程是否恢复、记录到哪个步骤、等待或重试发生在哪里 | 外部服务究竟写了几次、业务键是否去重、Agent 行为是否符合业务政策 | 用稳定的流程 ID 定位；再查服务端请求日志与业务账本 |
+| Tool / Trajectory 评测 | 调用了什么工具、参数是否符合规则、批准是否先于分派、是否调用禁用工具 | 真实 Agent 当前版本一定会这样运行；服务端确实提交了业务写入 | 在隔离环境运行待测版本，并把实际轨迹和独立 Outcome 连接起来 |
+| 业务账本 / Outcome | 业务对象现在是什么状态、最终写入几笔、字段是否正确 | 操作是否按批准顺序进行、有没有额外调用或无副作用的违规行为 | 对照审批事件和工具事件，核实调用顺序与异常分支 |
+| OTel Trace | 已采集 span 的调用关系、阶段、属性、错误与耗时 | 未采样或未导出的操作不存在；业务事务提交成功；调用只发生一次 | 检查采样与导出健康度，再根据业务 ID 回查账本或运行时历史 |
+
+复盘时，可以围绕四个问题核对记录：
+
+- **运行时：**原流程 ID 是什么？最后记录到哪个命令或步骤？恢复后是哪一步再执行？
+- **请求：**下游服务实际收到了几次调用？请求使用了哪个业务幂等键？
+- **业务：**权威账本现在有几条符合预期的记录？是否存在异步延迟或需要对账的状态？
+- **行为与遥测：**批准是否先于分派？Trace 是否采样、导出并正确关联？缺失记录能否由 Collector 或埋点解释？
+
+尽量让各类记录都能关联到稳定的业务标识，但不要混用标识的用途：运行时 ID 定位执行，业务键定位副作用，trace ID 关联一次分布式请求。业务操作重试后，可能出现多个请求或多条 trace；因此，运行时 ID、业务键和 trace ID 不能互相替代。
+
+## 收尾：可靠性不是一个绿色勾
+
+运行时历史、轨迹、账本和 Trace 记录的是不同对象，不能合成一个 Agent 可靠性分数。排查时先明确要确认什么，再查看对应记录；遇到关键故障，还要交叉核对。
+
+业务结果看账本，审批顺序看轨迹，流程恢复看运行时历史，跨服务调用则查 Trace，并确认相关 span 是否被采样和导出。重要故障要把这些记录对照起来，再决定重试、对账还是调整评分规则。
+
+到这里，系列的三条线索汇到一起：第 01–08 篇讲长任务与持久执行，第 09–11 篇讲行为评测和门禁，第 12–13 篇讲 OTel 与 MCP 追踪。下面列出各篇文章，方便按主题回看概念或实验。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　[Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)
+- **12**　[OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)
+- **13**　[追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
+- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么 **（本文）**
+
+## 参考资料
+
+- [Temporal Event History](https://docs.temporal.io/encyclopedia/event-history)
+- [Temporal Retry Policy](https://docs.temporal.io/encyclopedia/retry-policies)
+- [Restate Actions：Durable steps](https://docs.restate.dev/foundations/actions#durable-steps)
+- [Anthropic：Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+- [OpenAI：Evaluate agent workflows](https://developers.openai.com/api/docs/guides/agent-evals)
+- [OpenTelemetry Sampling](https://opentelemetry.io/docs/concepts/sampling/)
+- [OpenTelemetry Collector Resiliency](https://opentelemetry.io/docs/collector/resiliency/)

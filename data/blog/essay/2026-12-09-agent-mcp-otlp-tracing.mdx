@@ -1,0 +1,166 @@
+---
+title: '追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏'
+date: '2026-12-09'
+tags: ['AI Agent', 'MCP', 'OpenTelemetry', 'OTLP', '分布式追踪']
+draft: false
+summary: '工单已经派出去了，Agent 的调用链却在客户端断了。本文用两个 Node.js 进程复现这次断链，从 OTLP 原始记录核对父子 span，再用一条合成备注检查工具参数有没有跟着追踪数据一起导出。'
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-09-agent-mcp-otlp-tracing/agent-mcp-otlp-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-09-agent-mcp-otlp-tracing/agent-mcp-otlp-cover.jpg" alt="橙色工单从 Agent 传给工具服务，两个端点各自向下方的接收器发送记录" /></a>
+  <figcaption className="w-full text-center" align="center">工单从左往右走，两端各自向下发送追踪记录。</figcaption>
+</figure>
+
+工单 T-1042 已派给支付值班组。Agent 的追踪记录显示，它选中了 `assign_ticket`，也发出了调用。但这条 trace 到客户端就结束了：工具服务究竟有没有收到请求？
+
+本机实验确认，工具服务收到了请求，也导出了自己的 span。B 组只少传了一个 `traceparent`，服务端就把这次分派记进**另一条 trace**。两边都有记录，但用 Agent 的 trace ID 查询，只能找到客户端那一边。
+
+[第 12 篇](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)在同一个进程里观察 Agent、模型和工具。本篇把分派工具放到独立进程，通过 MCP（模型上下文协议）调用。我们沿着 T-1042 看一遍调用链如何跨过进程边界，以及哪些信息应该留在业务系统里。
+
+> 想查断链，可以先看[三组实验](#three-runs)，再用[原始 ID](#read-parent)核对自己的导出。想确认工单原文有没有进入追踪平台，可以看[合成备注测试](#privacy-test)。
+
+先把三个词分清楚，后面会反复用到：**span** 是某个进程对一次操作的记录，例如“向工具服务发起一次调用”，里面带着开始结束时间、属性和状态；**trace** 是同一次请求产生的所有 span 按父子关系连成的一棵树；**trace ID** 是这棵树的编号。Agent 和工具服务各自记录自己的 span，只有编号对得上，才能拼回一条完整的链。
+
+## 1. 派工单和上报 span，各走哪条路？
+
+Agent 进程先由本地模型替身选择工具，再通过 MCP 客户端向 `/mcp` 发送 `tools/call` 请求。另一个 Node.js 进程接收请求，执行 `assign_ticket`，将一条分派写入 SQLite，然后回复 `assigned`。**这条路径传递的是业务请求**，其中包含工具所需的工单号、值班组和备注。
+
+与此同时，两个进程分别用 **OTLP** 向接收器发送自己的操作记录（span）。OTLP 是 OpenTelemetry 用来传送遥测数据的协议，可以理解成追踪数据的统一寄送格式：谁结束了一段操作，就把这段记录按该格式打包发出。本例通过 HTTP POST，将 JSON 编码的 span 发往 `/v1/traces`。接收器拿到的是已经结束的操作记录；所需的父子 ID 在记录发出前就已确定。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-09-agent-mcp-otlp-tracing/mcp-and-otlp.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-09-agent-mcp-otlp-tracing/mcp-and-otlp.svg" alt="工单沿水平方向通过 MCP 传递，Agent 和工具服务分别向下方的 OTLP 接收器发送三个和一个 span" /></a>
+  <figcaption className="w-full text-center" align="center">图 1｜沿横线查“工具收到了什么”，沿两条向下的线查“接收器拿到了什么”。两种请求的地址和用途都不同。</figcaption>
+</figure>
+
+业务请求会携带 **Trace context（追踪上下文）** 跨进程传递。它相当于贴在请求上的一张单号：发送方写明“我是这条链上的哪一步”，接收方据此把自己的记录挂回同一条链。本例中，客户端把当前 MCP span 的上下文写入消息的 `params._meta.traceparent`。`traceparent` 是 W3C 定义的一段固定格式字符串，服务端取出该值，作为新 span 的远程父级。即使服务端先将 span 发送给接收器，之后仍可通过 ID 核对父子关系。
+
+实验使用 Streamable HTTP，实际请求中的 MCP 协议版本为 `2025-11-25`。选择 `params._meta` 是遵循 OTel v1.41.0 的 MCP 语义约定；当时该约定的稳定性标记为 Development。HTTP 请求头描述的是传输层，而一条流中可能包含多条 MCP 消息。对于已经埋设 HTTP span 的团队，该版本建议将传输上下文作为 span link 保留；span link 是一种不构成父子关系、只声明“这条记录与那条记录相关”的关联方式。后续 MCP `2026-07-28` 版也明确支持在 `_meta` 中传递 `traceparent`、`tracestate` 和 `baggage`；本次实验使用的仍是前一个协议版本。[OTel 的消息级传播建议](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/mcp.md#context-propagation) · [MCP 对追踪元数据的定义](https://modelcontextprotocol.io/specification/2026-07-28/basic#_meta)
+
+<span id="three-runs"></span>
+
+## 2. 四个 span 都到了，为什么分成两条 trace？
+
+三组实验都往同一个工具传同样的工单参数。每组新建独立的服务进程和 SQLite 内存库，请求完成后按工单号和值班组查询分派行数。下表的 span 数和 trace 数取自接收器收到的 OTLP 请求体。
+
+| 运行条件 | 收到的 span | 不同的 trace ID | 服务端父 ID 对上客户端？ | 含合成备注的 span | 分派行数 |
+| --- | ---: | ---: | --- | ---: | ---: |
+| A　传上下文，只记选定字段 | 4 | 1 | 是 | 0 | 1 |
+| B　同 A，省略 `traceparent` | 4 | 2 | 否，服务端另起根 span | 0 | 1 |
+| C　同 A，服务端额外记录完整工具参数 | 4 | 1 | 是 | 1 | 1 |
+
+先看 A、B 两组。B 组没有丢 span，模型替身也选中了同一个工具。区别出现在服务端创建 span 时：由于没有收到上游 ID，服务端为自己生成了新的 trace ID。按 Agent 的 ID 查询，只会得到三个 span；改按工具服务名查询，还能找到第四个。
+
+两组里这些操作都真实发生了。B 组只是让服务端那一条自己成了一棵新树，没有父级的记录称为根 span。所以“查不到”常常是查法不对，而不是操作没有发生。
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-09-agent-mcp-otlp-tracing/connected-and-split.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-09-agent-mcp-otlp-tracing/connected-and-split.svg" alt="A 组服务端 span 挂在 MCP 客户端下面，B 组相同的服务端操作单独成为另一条 trace 的根" /></a>
+  <figcaption className="w-full text-center" align="center">图 2｜对照最下面的“服务端执行分派”。它在 A、B 两组各执行一次，改变的是这条记录挂在哪棵树上。</figcaption>
+</figure>
+
+图中出现两个 `tools/call assign_ticket`，容易被重复计数。`CLIENT` 记录覆盖从发起调用到收到响应的时间，`SERVER` 记录覆盖对端处理分派的时间。统计工具请求时，可以只数客户端的 `tools/call`；要回答“实际派成了几单”，则应查询分派表。两段记录的时间有重叠，不能相加当作用户等待时间。
+
+<span id="read-parent"></span>
+
+## 3. 从一条真实的 `traceparent` 找到父子记录
+
+这是实验包 `reference/A.json` 里服务端实际收到的值。复跑会生成新的 ID。
+
+```text
+00-e46e2245306160b9dd42c81298e294eb-3aaae561b77331d2-01
+```
+
+按连字符拆开，`00` 是格式版本，接下来 32 位十六进制字符是整条链共享的 trace ID，`3aaae561b77331d2` 是发出这条消息的**客户端 span ID**。末尾 `01` 表示 sampled 位已置位。这个标记能传递采样意图，最终留存情况还要看各端采样与导出。
+
+可以这样记：trace ID 是整张运单的编号，span ID 是其中某一步的编号，而后面会出现的 `parentSpanId` 回答的是“这一步接在谁后面”。
+
+打开同一文件的 `otlpRequests`，在 `resourceSpans → scopeSpans → spans` 里找到下面两行。它们名字相同，但资源上的 `service.name` 和 span 的 `kind` 不同。这三层是 OTLP 的固定组织方式：先按进程（资源）分组，再按埋点库（作用域）分组，最后才是单条 span。
+
+| 服务与角色 | 自己的 `spanId` | `parentSpanId` 指向谁 |
+| --- | --- | --- |
+| `ticket-agent`，CLIENT | `3aaae561b77331d2` | `4e4e44b4889304fd`，Agent 根 span |
+| `ticket-tools`，SERVER | `fc248750efab0ab2` | `3aaae561b77331d2`，刚才发出消息的客户端 span |
+
+核对两项即可：客户端与服务端的 `traceId` 相同，且服务端的 `parentSpanId` 等于客户端的 `spanId`。只检查第一项，可能漏掉父子关系接错的情况，例如服务端被直接挂到 Agent 根 span 下面。仅凭请求时间或工具名配对，在并发场景中还可能误认成另一张工单。
+
+实现时，发送端最容易取错上下文。应在创建 MCP 客户端 span **之后**注入，接收端则要在创建服务端 span **之前**提取。实验显式传入父上下文，因此不依赖异步上下文管理器。下面是包内客户端和服务端的核心语句；`rpc` 表示当前 MCP 客户端 span。
+
+```js
+// Agent：把 MCP 客户端 span 的身份写进这一条消息
+propagator.inject(trace.setSpan(agentContext, rpc), carrier, defaultTextMapSetter);
+await client.callTool({ ...choice, _meta: carrier });
+
+// 工具服务：从这一条消息恢复父级，再开始计时
+const parent = propagator.extract(ROOT_CONTEXT, meta, defaultTextMapGetter);
+const span = tracer.startSpan('tools/call assign_ticket', { kind: SpanKind.SERVER }, parent);
+```
+
+## 4. 从 MCP 消息到 span，具体记哪些字段？
+
+如果值班面板只需统计“支付分派工具最近调用了多少次”，按调用方向、方法和工具名筛选即可。要核对某一次调用，再查看单条记录中的 ID。下面列出的字段都能在 A 组导出中找到。这些属性名不是各自起的，而是 OpenTelemetry 语义约定里的标准名字，作用是让不同团队、不同系统写出的记录能被同一套查询识别。
+
+| 从哪里取 | 导出到哪里 | T-1042 这次的值与用途 |
+| --- | --- | --- |
+| 进程配置的服务名 | 资源属性 `service.name` | `ticket-agent` 或 `ticket-tools`，区分记录来源 |
+| 消息的 `method` | `mcp.method.name` | `tools/call` 表示调用工具，具体调哪个还要看下一项 |
+| `params.name` 与操作类别 | `gen_ai.tool.name`、`gen_ai.operation.name` | `assign_ticket`、`execute_tool`，可按工具聚合 |
+| JSON-RPC 的 `id` | `jsonrpc.request.id` | 两端都记为字符串 `1`，用于本次请求和响应的配对；下一次连接可以再次出现 `1` |
+| 服务端收到的 `MCP-Protocol-Version` 请求头 | `mcp.protocol.version` | `2025-11-25`。此实验只在服务端记录这个字段 |
+| `params._meta.traceparent` | span 自身的 `traceId` 和 `parentSpanId` | 服务端继承 trace ID，把发送端的 span ID 设为父级 |
+
+如果 Agent 框架已经为“执行工具”创建了 span，再套一层含义相同的计时，就可能让调用次数翻倍。v1.41.0 建议：当 MCP 埋点能可靠识别外层工具 span 时，优先在现有 span 上补充 MCP 属性。本例的客户端只创建一个 MCP 工具调用 span。工具名来自已知工具定义，工单号则不拼进 span 名。[MCP 客户端与服务端语义约定](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/mcp.md#client)
+
+<span id="privacy-test"></span>
+
+## 5. 工具需要读备注，追踪平台也需要吗？
+
+A、C 两组的业务请求都带有同一条合成备注 `SYNTHETIC_NOTE_7F31`。服务端先断言自己确实收到了这条备注。A 组只把工具名、方法名等选定字段写进 span，因此接收器收到的完整 OTLP 请求体里没有备注。C 组只多做一步：把工具实参序列化到 `gen_ai.tool.call.arguments`。这时备注出现在服务端 span 中，调用链仍然完整。
+
+检查脱敏可以从一个简单的对照测试开始：先让测试工具确认收到易辨认的合成备注，再搜索**接收器实际收到的请求体**。用 C 组确认搜索能否找到主动写入的标记，用 A 组检查常规配置。只在追踪面板中搜索，可能因为面板没有索引该字段而漏报；只跑 A 组，即使零命中，也无法排除搜索路径本身有问题。
+
+本例通过**在源头省略原文**来避免采集备注。记录 `tools/call`、工具名和错误类别，通常已能帮助定位耗时。按该版约定，工具参数与返回值属于需要显式开启的内容字段。`tracestate` 用于承载厂商追踪状态，`baggage` 则可将应用自定义值传给下游，可以理解成随请求一路带下去的小包裹，链上每一段都能读到；本例都没有使用。把客户备注放进 `baggage` 会扩大它的传播范围；即使在接收器里删除属性，也无法收回已经发送给工具或网关的内容。外部传入的 trace ID 也不能作为授予调用者派单权限的依据。[OpenTelemetry 对敏感数据的处理建议](https://opentelemetry.io/docs/security/handling-sensitive-data/)
+
+在生产环境中，还可以用同一个标记分别检查应用日志、异常事件、网关日志和最终后端。本次只检查了两个示例进程发送给本地接收器的 OTLP 请求体。接收器返回 HTTP 200，只能说明这一跳收到了数据。真实 OTLP 接收端即使部分拒收，也可能返回 200，并在响应中列出拒收数量；因此只看状态码判断“导出成功”并不可靠，还要读响应体。[OTLP 对成功与部分成功的定义](https://opentelemetry.io/docs/specs/otlp/#otlphttp-response)
+
+## 6. 本地复跑这三组实验
+
+[下载实验包](/static/images/2026-12-09-agent-mcp-otlp-tracing/agent-mcp-otlp-demo.zip)，解压后进入包含 `package.json` 的目录。使用 Node.js 22.23.4 和 npm 运行以下命令。首次安装依赖需要联网；实验运行时只访问本机回环地址和临时端口。
+
+```sh
+npm ci
+npm test
+```
+
+实验包锁定了 MCP TypeScript SDK `1.32.2`、OTel Trace SDK `3.1.2` 和 OTLP/HTTP 导出器 `0.302.0`。`reference/` 目录保存本文使用的三份原始记录，`output/` 目录则保存每次复跑的结果。**先检查 A、B 两组的 `remoteParentMatches`，再看 A、C 两组的 `markerSpans`**。前者表示服务端记录的父 ID 是否等于客户端那条的 span ID，后者表示带合成备注的 span 有几个。这些值或分派行数只要有一项不符合预期，测试就会失败。
+
+实验实际执行了跨进程 MCP 调用、SQLite 写入和 OTLP/HTTP 导出。模型选工具的结果由本地替身给定，接收端是一个会保留请求体的小型 HTTP 程序。实验没有测量模型质量、链路耗时或生产 Collector 的吞吐量。
+
+回到开头那张工单：如果 Agent 的 trace 在客户端结束，先按工具服务名查找服务端记录，再核对两侧 ID。是否需要重派，则应按工单业务键查询分派表。下一篇会把这条 trace 与前面的故障恢复、轨迹评测放进同一场演练，逐项检查恢复后实际发生了什么。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　[Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)
+- **12**　[OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)
+- **13**　追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏 **（本文）**
+- **14**　[一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map)
+
+## 参考资料
+
+- [MCP 2025-11-25：Streamable HTTP 的请求、响应和版本头](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+- [OpenTelemetry v1.41.0：MCP 的字段、span 和追踪上下文](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/mcp.md)
+- [W3C Trace Context：traceparent 的字段与隐私考虑](https://www.w3.org/TR/trace-context/)
+- [OTLP 规范：HTTP 编码、导出路径和响应](https://opentelemetry.io/docs/specs/otlp/)

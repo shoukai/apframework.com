@@ -1,0 +1,13 @@
+{
+  "name": "handoff-reply-gate",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "configs": "node build-configs.cjs",
+    "gate": "node gate.mjs deterministic",
+    "threshold": "node gate.mjs threshold-semantics"
+  },
+  "devDependencies": {
+    "promptfoo": "0.127.0"
+  }
+}

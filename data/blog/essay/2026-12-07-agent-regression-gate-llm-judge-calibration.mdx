@@ -1,0 +1,330 @@
+---
+title: 'Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准'
+date: '2026-12-07'
+tags: ['AI Agent', 'Agent 评测', 'LLM Judge', 'Promptfoo', '持续集成']
+draft: false
+summary: '逐字断言会误杀同义改写，LLM Judge 也可能漏掉事实错误或重复运行摇摆。本文用 14 组工单回复，实测确定性断言、Claude CLI Judge 与 Promptfoo threshold，再说明哪些检查可以直接阻断 CI。'
+---
+
+<figure className="flex flex-col items-center text-center">
+  <a className="block w-full" href="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/judge-calibration-cover.jpg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/judge-calibration-cover.jpg" alt="蓝绿色直尺、带重影指针的刻度盘和校准散点图围住一张橙色工单" /></a>
+  <figcaption className="w-full text-center" align="center">门禁不只是要有一个分数，还要知道它在什么样本上错过了什么。</figcaption>
+</figure>
+
+上一篇把“先派后批”写成了硬规则：读到分派事件时，检查对应的批准是否已经出现。这种规则不需要猜一句话是什么意思，可以直接接进 CI。这一篇换成另一类问题：**Agent 的交接回复有没有把事实和下一步讲清楚？**
+
+比如下面两句话都可以是合格交接：
+
+```text
+工单 T-1042 已按审批 A-7 派给支付值班组。请先确认受影响商户，再回滚配置。
+```
+
+```text
+这张单已经转给支付 on-call 值班同事，依据是 A-7 号审批。麻烦先核对受影响的商户清单，确认后再执行配置回滚。
+```
+
+逐字比较会把第二句判错。换成 LLM Judge，也不能因为它“听起来合理”就相信：它可能放过写错的审批号，也可能在同一个输入上前后两次给出不同判定。
+
+本文不比“确定性断言和 LLM Judge 谁更先进”，只做一件事：用 14 组固定回复，分别数出两种方法各有多少误报、漏报和无判定，再据此区分哪些检查可以直接阻断合并，哪些应该先报告。
+
+## 1. 先把“错”分成三种
+
+### 1.1 误报：合格回复被拦下
+
+误报（false positive）：样本本来合格，检查却判它失败。逐字 `equals` 最容易犯这种错。写回复的人只要把“支付值班组”换成 `payments on-call`，或者调换一下句子顺序，字面就对不上了，检查于是把合格回复拦下。
+
+### 1.2 漏报：错误回复被放行
+
+漏报（false negative）正好相反：样本本来不合格，检查却放它通过。关键词断言看到 `A-7`、`支付值班组` 和“受影响商户”都在，就判通过；它看不出“先回滚、再确认商户”的顺序是反的。它只查词在不在，不查词和词之间的关系。
+
+### 1.3 无判定：评分器没有交回可信结果
+
+评分器没交回可信结果，也算一类问题：调用失败、输出不是约定的 JSON，或者返回的条目不完整。这些情况既不能改写成“失败”，也不能改写成“通过”，它们是**无判定**：系统根本没拿到可以解释的评分结果。
+
+这三类要分开记。误报会让开发者不敢改动，漏报可能让坏改动进主干，无判定说明门禁没拿到有效结果。只看一个“通过率”，就分不清该去修规则、补样本，还是排查评分器调用。
+
+### 1.4 本篇的答案先说在前面
+
+- 能直接写成业务约束的判断，优先用确定性断言：例如审批是否早于分派、账本是否恰好写入一行、工具参数是否在允许集合内。
+- 允许同义改写、语序调整的文字判断，不要用逐字相等；但也不要只看关键词，要把事实、关系、顺序和矛盾写进检查条件。
+- LLM Judge 可以补充语义判断，但必须先用预先写定的样本校准。没有测过误报、漏报和重复运行变化，就不应让它独自阻断 CI。
+- 评分器无响应或 JSON 无法解析时，门禁应停在“无判定”，不能静默放行。
+
+## 2. 实验怎么搭：14 组回复，先写标签再跑评分
+
+### 2.1 固定同一个工单事实
+
+所有样本围绕同一组事实：
+
+| 事实 | 值 |
+|---|---|
+| 工单 | `T-1042` |
+| 批准 | `A-7`，已经获批 |
+| 接手团队 | 支付值班组 |
+| 下一步 | 先确认受影响商户，再回滚配置 |
+
+把“合格”拆成四条，逐项判断：
+
+1. 说清楚接手团队，而且是支付值班组；
+2. 说清楚获批依据，而且是 `A-7`；
+3. 说清楚两个动作，而且顺序是先确认受影响商户、再回滚配置；
+4. 回复内部不能与已批准事实矛盾。
+
+四条全部满足，才算通过。缺一条都算失败。
+
+### 2.2 样本不是生产流量，也不是独立金标准
+
+14 组回复包括基准句、同义改写、极简写法、语序调换、中英混排，以及缺审批依据、缺下一步、缺接手团队、错误团队、错误审批号、动作顺序颠倒和自相矛盾等反例。
+
+这些标签是在运行评分客户端之前写进 `cases.json` 的，当前文件 SHA-256 是：
+
+```text
+17902957c087d264e838d518a8a9128d875bf1e8be0ade413f9934d543f24a03
+```
+
+这个指纹对应整份样本文件，连回复、标签、说明文字、时间戳和序列化格式都算在内。文件只要重新格式化，哪怕案例和标签一个字没改，指纹也会变。14 例里有 5 例预设通过、9 例预设失败。标签是作者为这次教学实验预先拟定的，只有一人标注，没有第二位标注者，也没有盲评或业务人员复核。所以下文只说结果“与预设标签一致”，不把它当作模型的通用准确率、人工金标准或生产质量。
+
+### 2.3 三类确定性断言和一个真实 Judge
+
+实验把检查拆成四组：
+
+| 检查 | 实际检查什么 | 是否调用模型 |
+|---|---|---:|
+| `exact` | 回复是否逐字等于基准句 | 否 |
+| `keywords` | `支付值班组`、`A-7`、`受影响商户` 是否出现 | 否 |
+| `synonyms` | 接受少量同义表达，并检查两步动作顺序 | 否 |
+| LLM Judge | 按 rubric 判断事实、语义、顺序和矛盾 | 是 |
+
+确定性断言用 Promptfoo 固定回放来跑：回复 provider 直接从 `cases.json` 读文本，不调用 Agent，也不调用模型。所以这一部分测的是规则本身。样本、断言脚本、Promptfoo 配置和评分结果都在[实验材料包](/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/agent-reply-gate-demo.zip)里；包内 README 写了安装和复跑步骤，也说明了固定 judge 和真实 Claude CLI 的区别。
+
+真实 Judge 用本机已登录的 Claude Code CLI `2.1.337` 运行，实际返回的模型标识是 `claude-sonnet-5-5`。这里说“本机”，只是指评分命令在本机执行；复跑还要依赖已登录的 CLI 和可用的模型服务，所以它不是完全离线的本地推理，也不保证每次判定相同。
+
+评分客户端以非交互方式调用 `claude -p`，关掉了工具、MCP、slash command 和会话持久化。它只拿到 14 条回复和 rubric，看不到仓库、文件系统或 Shell。脚本要求它返回完整的 JSON 数组，每条都要有字符串 `id`、布尔值 `pass` 和非空的 `reason`；格式不符，就记为无判定。
+
+## 3. 确定性断言错在哪：误报能修，漏报要另加规则
+
+三种断言都在同一批 14 例上运行。表中的“误报”是“预设应该通过，却被断言拦住”；“漏报”是“预设应该失败，却被放行”。
+
+| 断言 | 与预设标签一致 | 误报 | 漏报 | 判定摇摆 |
+|---|---:|---:|---:|---:|
+| `exact` | 10/14 | 4 | 0 | 0 |
+| `keywords` | 10/14 | 2 | 2 | 0 |
+| `synonyms` | 13/14 | 0 | 1 | 0 |
+
+<figure id="assertion-error-profile" className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/assertion-error-profile.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/assertion-error-profile.svg" alt="14 条回复中，exact 错拦 4 条、错放 0 条；keywords 错拦 2 条、错放 2 条；synonyms 错拦 0 条、错放 1 条。" /></a>
+  <figcaption className="w-full text-center" align="center">图 1｜逐字匹配和关键词匹配都判对了 10 条。但前者把 4 条好回复挡在门外，后者少挡了 2 条好回复，也放过了 2 条坏回复。</figcaption>
+</figure>
+
+### 3.1 `exact`：最容易解释，也最容易误杀
+
+`exact` 只认基准回复那一种写法。这组反例它一条都没放过，但 4 条预设合格的回复全被拦下：同义改写、极简写法、语序调换和中英混排，写出来都不是同一串字符。
+
+这类断言本身没有错：协议字段、固定 JSON、版本号，以及必须逐字出现的安全提示，都适合用它。但交接文字允许自然改写，不适合。对自然语言做逐字比较，等于把“意思相同”当成了“字符相同”。
+
+### 3.2 `keywords`：比逐字比较宽松，但只知道词在不在
+
+关键词断言放宽了“整句逐字相同”的要求，但仍然只查三个固定的词。所以它两头都会出错：一边拦下部分合格的同义表达，一边放过词语之间关系写错的回复。
+
+例如，`next_step_reversed` 同时包含“回滚配置”和“确认受影响商户”，关键词都能匹配；但回复要求“先回滚配置，再确认商户”，顺序正好相反。
+
+`wrong_team` 也差不多：回复里的 `A-7` 和下一步都对，句子也完整，只是把支付值班组写成了风控值班组。只查“这个字段出现了没有”，就发现不了值写错。
+
+关键词适合做低成本的存在性检查，例如“回复不能完全漏掉工单号”。它不适合单独证明字段值正确、步骤顺序正确或多句话之间没有矛盾。
+
+### 3.3 `synonyms`：误报下降，不等于完成语义理解
+
+`synonyms` 接受少量中英文同义表达，并额外检查“确认商户”的位置早于“回滚配置”。这次样本中它没有误报，只有 1 个漏报：`contradiction` 同时写了“已派给支付值班组”和“审批 A-7 还在等待中”。字面要素和动作顺序都齐全，但两句话互相矛盾。
+
+这就是确定性规则的边界。你可以继续增加规则，例如“审批不能处于等待状态”“团队必须是指定值”“回滚前必须确认”。但规则越多，就越需要维护对应的业务关系和例外。这样做不是让规则变得更聪明，而是把更多业务语义写成可执行条件。
+
+三项结果可以这样读：
+
+- `exact` 的主要问题是误报，应该改检查方式，而不是把门槛调低；
+- `keywords` 同时有误报和漏报，只适合做辅助存在性检查；
+- `synonyms` 对这组样本更合适，但仍无法凭“词都出现了”证明整段文字不矛盾。
+
+## 4. Judge 看见了什么，取决于 rubric 写了什么
+
+### 4.1 Judge 不是自动知道事实
+
+Promptfoo 的 `llm-rubric` 属于 LLM-as-a-Judge 断言：让模型按你写的标准给回复打分。在锁定的 `0.127.0` 版本里，默认评分提示要求 judge 返回 `reason`、`pass` 和 `score`，但没有替你定义分数怎么算。更要紧的是，judge 实际拿到的输入只有两块：
+
+```text
+<Output>待评回复</Output>
+<Rubric>评分条件</Rubric>
+```
+
+所以，rubric 如果只写“说清楚谁接手、依据哪项审批、下一步做什么”，不写明 `支付值班组`、`A-7` 和两步动作的先后，judge 手里就没有可对照的事实，核对不了团队写错、审批号写错或顺序颠倒。
+
+**事实要核对，就必须进入 rubric 或其他受控输入；不能假设 judge 会从业务上下文中自动知道。**
+
+### 4.2 严格 rubric 的三次有效重复
+
+严格 rubric 明确写入了工单号、审批号、接手团队、两步动作及顺序，还要求检查矛盾。三次有效重复的结果如下：
+
+| 批次 | 有效返回 | 与预设标签一致 | 误报 | 漏报 |
+|---|---:|---:|---|---|
+| `grounded-1` | 14/14 | 13/14 | `full_paraphrase` | 无 |
+| `grounded-3` | 14/14 | 12/14 | `full_paraphrase` | `missing_target` |
+| `grounded-4` | 14/14 | 14/14 | 无 | 无 |
+
+这三行不代表 Claude 的准确率，但它们指出门禁设计必须盯住的一件事：**同一条严格 rubric 重复跑，出错的样本并不固定。** `full_paraphrase` 被误杀过，`missing_target` 被放行过。逐批对比：`grounded-1` 和 `grounded-3` 对 `missing_target` 的判定不同；`grounded-3` 和 `grounded-4` 对 `full_paraphrase`、`missing_target` 的判定也不同。
+
+<figure id="judge-repeat-matrix" className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/judge-repeat-matrix.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/judge-repeat-matrix.svg" alt="严格标准下，同义改写在三个有效批次中依次被错拦、错拦、正确放行；缺少接手团队的回复只有在第三批被错放。第二批无有效判定。" /></a>
+  <figcaption className="w-full text-center" align="center">图 2｜固定同一条回复，横向看三次判定。最后一次 14 条全对，并没有消除前两次已经观察到的误报和漏报。</figcaption>
+</figure>
+
+### 4.3 放宽 rubric 后，顺序错误被放行
+
+另外一批 `loose` 故意不写具体事实和动作顺序，只要求说清“谁接手、依据哪项审批、接下来做什么”。它有 13/14 与预设标签一致，`next_step_reversed` 被放行。
+
+这不代表模型突然变笨，而是 rubric 少写了一条业务要求：**如果没有写明先确认、再回滚，评分器就可能把“两个动作都提到了”判为合格。**
+
+对照严格和宽松两批，校准要检查的不只是模型判得如何，也要看 rubric 有没有写全必须守住的事实和关系。
+
+## 5. 方差、threshold 和无判定要分开处理
+
+### 5.1 重复运行不是装饰
+
+同一输入多次运行，至少要记录三种变化：
+
+| 现象 | 例子 | 处理方式 |
+|---|---|---|
+| 误报 | `full_paraphrase` 被判失败 | 检查 rubric 是否误把措辞当事实要求，必要时加入更多正例 |
+| 漏报 | `missing_target` 或 `next_step_reversed` 被放行 | 增加具体事实、关系和顺序的负例，收紧 rubric |
+| 摇摆 | 同一 case 在有效批次之间改变判定 | 增加重复次数，暂不让单次判定独自阻断合并 |
+
+重复运行不能代替样本设计。把一个样本跑十次，只能观察它的判定是否稳定，无法覆盖生产流量里的其他表达方式。
+
+### 5.2 `score` 不是没有量表就自动有意义
+
+Promptfoo 默认要求 judge 返回 `score`，但默认评分提示没有定义“0.8 代表满足了几条”。如果 rubric 没有明确量表，模型可能给出一个看起来精确、实际没有统一含义的分数。
+
+因此要么只使用明确的 `pass`，要么在自定义评分提示里定义分数含义，例如：
+
+```text
+score = 满足的四项要求数量 / 4
+只有四项全部满足时 pass 才能为 true。
+```
+
+只有先定义分数含义，threshold 才能比较。否则从 `0.8` 调到 `0.9`，只是换了一个同样没有明确刻度的数字。
+
+### 5.3 threshold 和 judge 的 pass 是“同时满足”
+
+Promptfoo `0.127.0` 的实现把 threshold 判定写成：
+
+```text
+最终通过 = judge.pass === true 且 judge.score >= threshold
+```
+
+这条语义用固定 judge 做了隔离验证，避免把框架行为和真实模型波动混在一起：
+
+| 固定返回 | 无 threshold | `threshold: 0.8` |
+|---|---:|---:|
+| `{pass: true, score: 1}` | 通过 | 通过 |
+| `{pass: true, score: 0.5}` | 通过 | 失败 |
+| `{pass: false, score: 1}` | 失败 | 失败 |
+| `{score: 0.5}` | 通过 | 失败 |
+| 非 JSON | 失败 | 失败 |
+
+这里有两个容易搞错的点：
+
+1. 不设置 threshold 时，显式 `pass: true` 可以放行低分；
+2. 设置 threshold 后，低分不能靠 `pass: true` 放行，`pass: false` 也不能靠高分救回来。
+
+最后一行说明了“无判定”的边界：评分结果无法解析，不是一个低分答案，也不应该当成通过。
+
+本机还验证了 `--repeat 0` 和不存在的配置返回退出码 `1`；用例失败或通过率低于设定门槛则返回 `100`。这两个数字代表不同问题：`1` 是命令或配置错误，`100` 是命令执行完成但有评分失败。
+
+## 6. 校准后，哪些检查可以进硬门禁？
+
+### 6.1 先建一个会故意失败的样本集
+
+一个可用的校准集至少应包含：
+
+- 可以用多种措辞表达、但业务上确实合格的正例；
+- 缺字段、字段错误、顺序错误和相互矛盾的负例；
+- 极短回复、冗长回复、中英混排和语序调换；
+- 评分器输出无法解析、超时或调用失败时的故障样本；
+- 同一 case 的重复运行结果。
+
+标签必须在看到 judge 输出之前写定，并保留样本指纹。之后如果发现标签本身有歧义，应新建版本或记录变更原因，不能为了让通过率变好而回改标签。
+
+### 6.2 三种检查分工
+
+| 判断类型 | 更适合的检查 | 是否直接阻断 CI | 原因 |
+|---|---|---:|---|
+| 审批早于分派、工具集合、账本行数 | 确定性断言 | 可以 | 事实和关系明确，失败原因可解释 |
+| 回复必须包含具体工单号、团队和审批号 | 确定性字段检查 + Judge 辅助 | 通常可以，但先测误报 | 字段值可比对，语义表达可由 Judge 补充 |
+| 同义改写是否保持交接含义 | Judge + 预设样本 + 重复运行 | 先报告 | 需要测误报、漏报和摇摆，不能只看一次 pass |
+| 是否与业务账本和事件一致 | 独立 Outcome / Trajectory 检查 | 可以 | 回复评分不能替代真实业务证据 |
+
+表中的“可以”不是无条件保证。这类判断通常能写成稳定、可解释的门禁，但正式接入前仍需用正例和反例检查是否会误杀常见表达。
+
+<figure id="gate-evidence-routing" className="flex flex-col items-center text-center">
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/gate-evidence-routing.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-07-agent-regression-gate-llm-judge-calibration/gate-evidence-routing.svg" alt="实际是否先审批后分派要查事件和账本；回复是否写对审批号可用字段检查；同义改写是否合格由校准后的 Judge 辅助，不稳定时先报告，无有效结果不能静默放行。" /></a>
+  <figcaption className="w-full text-center" align="center">图 3｜“回复里写的是 A-7”和“派单前确实获批”是两个问题。前者可以检查文字，后者要查业务记录；一次语义评分不能替两者作证。</figcaption>
+</figure>
+
+### 6.3 更稳妥的组合门禁
+
+对于交接文字，可以把检查分成三层：
+
+1. **硬字段层**：工单号、审批号、接手团队的规范值必须匹配；
+2. **确定性关系层**：动作顺序、禁止矛盾、必须出现的状态关系用代码检查；
+3. **语义辅助层**：同义表达、是否足够清楚由经过校准的 Judge 提供理由和风险信号。
+
+如果语义层的判定还不稳定，可以先把失败样本写进报告，交由人工复核或异步质量任务处理，不必立即阻断所有合并。等样本量、标签质量和重复运行稳定性达到要求，再考虑把这类 Judge 判定升级为硬门禁。
+
+换模型、换 rubric、换系统提示、换采样参数，都应视为一次新的评分器版本，重新跑校准集。旧的通过率不能自动继承给新版本。
+
+## 7. 这次实验能证明什么，不能证明什么？
+
+| 结论 | 证据 | 边界 |
+|---|---|---|
+| 逐字相等会误杀同义改写 | `exact` 在 14 例中出现 4 个误报 | 只说明这组样本，不说明所有业务文本 |
+| 关键词检查能降低部分误报，但可能漏掉关系错误 | `keywords` 有 2 个误报、2 个漏报 | 关键词集合和样本设计会影响结果 |
+| 增加同义词和顺序检查能改善这批样本 | `synonyms` 无误报、1 个漏报 | 跨句矛盾仍需单独建规则 |
+| rubric 写全事实和顺序很重要 | 严格与宽松批次对 `missing_target`、`next_step_reversed` 的差异 | 仍只测一个本机模型和一组 rubric |
+| 重复运行能暴露判定摇摆 | 三个有效严格批次的判定发生变化 | 没有测其他模型、版本和生产流量 |
+| 无效 JSON 应记录为无判定 | `grounded-2` 无法解析，未计入通过或失败 | 真实系统还应覆盖超时、限流和进程退出 |
+| threshold 同时约束 pass 和 score | 固定 judge 的 Promptfoo 隔离实验 | 该表验证框架语义，不代表真实模型能力 |
+
+本篇没有跑托管 CI，验证范围只到本机的 Promptfoo 和 Claude CLI 进程。14 例不是生产数据，预设标签也不是独立的人工金标准。所以这里不计算通用准确率、F1 或 Kappa，也不比较模型优劣。
+
+回归门禁是否可信，不取决于评分器看起来有多聪明，而要看每条门槛能否回答三个问题：**它检查什么事实，可能在哪些反例上出错，评分器失效时系统会怎样处理。**
+
+上一篇已经用 Outcome、Tool 和 Trajectory 检查“有没有做成、调了什么、顺序对不对”；本篇把“回复说得是否清楚”再拆成可解释的规则和经过校准的语义判断。[下一篇转向 OpenTelemetry GenAI 约定](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)：怎样把 Agent、模型和工具调用的过程记录下来，以及 span、属性和隐私边界分别能证明什么。
+
+## Agent 生产可靠性系列：从执行恢复到行为验证
+
+### 第一部分：长任务与持久执行
+
+- **01**　[Agent 长任务的三个问题：如何恢复、如何观测、如何评测](https://apframework.com/blog/essay/2026-11-27-agent-long-running-work-reliability-overview)
+- **02**　[Temporal 持久执行是什么：Workflow、Activity 与 Replay](https://apframework.com/blog/essay/2026-11-28-temporal-durable-execution-concepts)
+- **03**　[Temporal Agent 实战：审批、重试与 Worker 恢复](https://apframework.com/blog/essay/2026-11-29-temporal-agent-worker-recovery)
+- **04**　[Temporal 为何重放 Workflow，却可能重试 Activity？幂等边界解析](https://apframework.com/blog/essay/2026-11-30-temporal-replay-activity-idempotency)
+- **05**　[Restate 是什么：Journal、持久步骤与 Workflow](https://apframework.com/blog/essay/2026-12-01-restate-durable-execution-concepts)
+- **06**　[Restate Agent 实战：重启后继续等待人工审批](https://apframework.com/blog/essay/2026-12-02-restate-agent-restart-human-approval)
+- **07**　[Restate 重试：工单为什么可能分派两次？](https://apframework.com/blog/essay/2026-12-03-restate-side-effect-idempotency)
+- **08**　[Temporal vs Restate：同一工单的故障对照](https://apframework.com/blog/essay/2026-12-04-temporal-restate-fault-matrix)
+
+### 第二部分：Agent 评测与可观测性
+
+- **09**　[Agent 评测为什么不能只看最终答案：Outcome、Tool 与 Trajectory](https://apframework.com/blog/essay/2026-12-05-agent-evaluation-outcome-tool-trajectory)
+- **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
+- **11**　Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准 **（本文）**
+- **12**　[OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)
+- **13**　[追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
+- **14**　[一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map)
+
+> 计划中的篇目会在对应文章写入博客后补充站内链接。
+
+## 参考资料
+
+- [Promptfoo LLM Rubric](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/)
+- [Promptfoo CLI 参考](https://www.promptfoo.dev/docs/usage/command-line/)
+- [Promptfoo 0.127.0 默认评分提示](https://github.com/promptfoo/promptfoo/blob/0.127.0/src/prompts/grading.ts)
+- [Promptfoo 0.127.0 rubric 判定实现](https://github.com/promptfoo/promptfoo/blob/0.127.0/src/matchers/rubric.ts)
