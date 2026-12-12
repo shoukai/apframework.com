@@ -1938,7 +1938,7 @@ CI 里的三步也只是把这三件事接起来：
 
 例如，`next_step_reversed` 同时包含“回滚配置”和“确认受影响商户”，关键词都能匹配；但回复要求“先回滚配置，再确认商户”，顺序正好相反。
 
-`wrong_team` 也差不多：回复里的 `A-7` 和下一步都对，句子也完整，只是把支付值班组写成了风控值班组。只查“这个字段出现了没有”，就发现不了值写错。
+`wrong_team` 回复把支付值班组写成了风控值班组。不过，本实验的 `keywords` 规则明确要求出现“支付值班组”，所以它会拦下这个样本；不能用它证明这条规则发现不了错误团队。更合适的边界例子是 `next_step_reversed`：回复包含“回滚配置”和“确认受影响商户”这两个关键词，次序却反了，现有关键词检查仍会放行。
 
 关键词适合做低成本的存在性检查，例如“回复不能完全漏掉工单号”。它不适合单独证明字段值正确、步骤顺序正确或多句话之间没有矛盾。
 
@@ -1982,8 +1982,8 @@ Promptfoo 的 `llm-rubric` 属于 LLM-as-a-Judge 断言：让模型按你写的�
 这三行不代表 Claude 的准确率，但它们指出门禁设计必须盯住的一件事：**同一条严格 rubric 重复跑，出错的样本并不固定。** `full_paraphrase` 被误杀过，`missing_target` 被放行过。逐批对比：`grounded-1` 和 `grounded-3` 对 `missing_target` 的判定不同；`grounded-3` 和 `grounded-4` 对 `full_paraphrase`、`missing_target` 的判定也不同。
 
 <figure id="judge-repeat-matrix" className="flex flex-col items-center text-center">
-  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-11-agent-production-reliability-handbook/2026-12-07-agent-regression-gate-llm-judge-calibration--judge-repeat-matrix.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-11-agent-production-reliability-handbook/2026-12-07-agent-regression-gate-llm-judge-calibration--judge-repeat-matrix.svg" alt="严格标准下，同义改写在三个有效批次中依次被错拦、错拦、正确放行；缺少接手团队的回复只有在第三批被错放。第二批无有效判定。" /></a>
-  <figcaption className="w-full text-center" align="center">图 2｜固定同一条回复，横向看三次判定。最后一次 14 条全对，并没有消除前两次已经观察到的误报和漏报。</figcaption>
+  <a className="block w-full max-w-[650px]" href="/static/images/2026-12-11-agent-production-reliability-handbook/2026-12-07-agent-regression-gate-llm-judge-calibration--judge-repeat-matrix.svg"><img className="my-0 h-auto w-full" src="/static/images/2026-12-11-agent-production-reliability-handbook/2026-12-07-agent-regression-gate-llm-judge-calibration--judge-repeat-matrix.svg" alt="严格标准下，同义改写在 grounded-1 与 grounded-3 被错拦、在 grounded-4 正确放行；缺少接手团队的回复在 grounded-3 被错放、在 grounded-1 和 grounded-4 被正确拦下。grounded-2 返回无效 JSON，没有有效判定。" /></a>
+  <figcaption className="w-full text-center" align="center">图 2｜固定同一条回复，横向看三个有效批次：grounded-1、grounded-3 和 grounded-4。最后一批 14 条全对，并没有消除前两批已经观察到的误报和漏报。</figcaption>
 </figure>
 
 ##### 4.3 放宽 rubric 后，顺序错误被放行
@@ -2212,7 +2212,7 @@ v1.41.0 的 GenAI 文档标为 **Development**（仍在演进）。如果埋点�
 
 <a id="chapter-13"></a>
 
-### 13. 追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏
+### 13. 追踪 Agent 与 MCP 调用链：OTLP、trace context、字段映射和脱敏
 
 工单 T-1042 已派给支付值班组。Agent 的追踪记录显示，它选中了 `assign_ticket`，也发出了调用。但这条 trace 到客户端就结束了：工具服务究竟有没有收到请求？
 
@@ -2345,9 +2345,9 @@ npm test
 
 <a id="chapter-14"></a>
 
-### 14. 一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么
+### 14. Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么
 
-设想值班同事接手一张工单。T-1042 已获批准，Agent 回复“已派给支付值班组”，分派服务刚写入账本，应用就赶在收到回执之前退出了。重启后，原流程继续跑。复盘要确认分派是否落账、服务接到了几次请求，以及实际发起分派时审批是否已到。
+设想值班同事接手工单 T-1042。审批通过后，Agent 回复“已派给支付值班组”；分派服务提交账本时，应用还没收到回执就退出了。随后原流程恢复。下面要回答的是提交是否落账、服务收到了几次请求，以及分派调用发生时审批是否已经到。这里用第 08 章的“提交后、回包前硬杀”说明请求重试和重复写入的边界；不能把它和第 04、07 章的“提交后报错”混为同一种注入方式。
 
 沿着这几个问题，可以分别查看运行时历史、带有审批事件的工具轨迹、业务账本和 Trace。运行时历史定位流程进度，轨迹供规则检查，账本记录实际业务结果，Trace 把已采集的调用串起来。
 
@@ -2405,7 +2405,7 @@ Anthropic 的 Agent 评测指南把 transcript（完整交互记录）和 outcom
 | 正确写入，但多调禁用工具 | 通过 | 失败 | 通过 | 正确终态不能抹掉越权行为 |
 | 先分派、后收到批准 | 通过 | 轨迹失败 | 通过 | 最终状态不能证明流程顺序合规 |
 
-[第 10 章](#chapter-10)把这些规则写成 Promptfoo 断言。日常门禁的两条样本都通过，命令以 `0` 退出。把其中一条换成“先派后批”的记录后，对应的用例失败，命令以 `100` 退出。这里的 provider 只从固定 JSON 读取待测输出，所以这个结果验证的是断言能否识别预设违规。候选 Agent 的真实行为和写入结果，需要另外运行并核对。
+[第 10 章](#chapter-10)把这些规则放进 Promptfoo 门禁。固定回放中的两条日常样本都以退出码 `0` 结束；把其中一条换成“先派后批”的记录后，门禁返回退出码 `100`。在 CI 里，退出码 `0` 表示断言全部通过，非零值表示有断言失败，`100` 是这套工具约定的失败码。这说明配置的断言识别出了这组预设违规记录，但测试**没有运行待测 Agent**：provider（测试里负责给出待测输出的那一层）读取的始终是固定 JSON。因此，这个结果不能说明 Agent 新版本通过了真实执行测试，也不能说明 CI 核验了业务写入。
 
 第 11 章的结果也说明，评分规则本身会误报或漏报。在 14 个教学回复中，逐字匹配把 4 个预设合格样本判错；改进后的确定性同义词断言仍漏掉一条自相矛盾的回复。这些数字只适用于该组人工预设样本和指定 judge，不代表通用模型准确率。judge（评分器）就是负责给结果打分的规则或模型：确定性断言靠固定规则判断，LLM Judge 则让模型按提示词打分。轨迹评测只能说明样本是否符合已定义的检查项，不能证明其他错误都不存在。
 
@@ -2413,13 +2413,13 @@ Anthropic 建议在可能时使用确定性 grader、必要时用模型 grader�
 
 #### 4. Trace 连得上，不代表业务成功；Trace 缺席，也不代表没执行
 
-第 12 章将工具调用超时的 span 与 SQLite 账本并排核对。回滚组和提交组面对的是同一个超时，区别只在远端事务最后有没有提交；两组都导出 3 个 span，工具 span 的状态也都是 `timeout`，但账本分别有 0 行和 1 行。第三组关闭采样后没有导出 span，账本仍有 1 行。
+第 12 章在同一进程中运行工具与 Agent，并在三个相互隔离的 SQLite 内存库里分别执行事务；代码模拟调用方超时。回滚组账本为 0 行，提交组为 1 行，两组都导出 3 个 span；关闭采样的提交组导出 0 个 span，账本仍为 1 行。工具 span 的状态是 `ERROR`，`error.type` 属性记录 `timeout`。
 
 第 13 章把 Agent 与 MCP 工具服务放在两个进程里。三组实验每组都收到 4 个 span、都留下 1 行分派记录；省略 `traceparent` 的 B 组仍执行了工具，只是服务端 span 另起 trace，整条链按 trace ID 看起来分成两段。C 组主动把合成工具参数写入 span 后，测试备注也出现在接收器收到的 OTLP 数据里。
 
 | 观察到的 Trace | 同时核对的结果 | 能说什么 | 不能说什么 |
 |---|---|---|---|
-| 有 span，状态为 timeout | 账本可能 0 行，也可能 1 行 | 调用这层观察到超时，需要进一步查业务终态 | 不能只凭 timeout 判定远端事务回滚或提交 |
+| 有 span，状态为 `ERROR`，`error.type=timeout` | 账本可能 0 行，也可能 1 行 | 调用方观察到工具调用超时，需要进一步查业务终态 | 不能仅凭 span 状态或错误类别判断事务是否提交 |
 | trace 没有 span | 第 12 章关闭采样时仍写入 1 行 | 此次查询没拿到导出的 span | 不能推断业务操作没有发生 |
 | span 都存在，但分成两条 trace | 第 13 章 B 组仍写入 1 行 | 服务端处理了请求，但上下文没有按预期连起来 | 不能把“链断了”说成“工具没执行” |
 | trace 连通且 span 全 | 同一链路仍需检查账本和约束 | 可定位已采集到的跨服务操作关系 | 不能证明参数正确、审批有效或副作用只发生一次 |
@@ -2476,8 +2476,8 @@ OpenTelemetry 的采样文档把“未采样”定义为未被处理或导出；
 | 10 | [Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci) | [第 10 章](#chapter-10) |
 | 11 | [Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration) | [第 11 章](#chapter-11) |
 | 12 | [OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions) | [第 12 章](#chapter-12) |
-| 13 | [追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing) | [第 13 章](#chapter-13) |
-| 14 | [一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map) | [第 14 章](#chapter-14) |
+| 13 | [追踪 Agent 与 MCP 调用链：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing) | [第 13 章](#chapter-13) |
+| 14 | [Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么](https://apframework.com/blog/essay/2026-12-10-agent-reliability-evidence-map) | [第 14 章](#chapter-14) |
 
 
 ## 附录二：按工程问题定位章节
@@ -2587,14 +2587,14 @@ OpenTelemetry 的采样文档把“未采样”定义为未被处理或导出；
 - [Agent 与框架 span：本地调用与远程调用的区别](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/gen-ai-agent-spans.md)
 - [推理与工具 span：属性要求、工具执行与内容采集](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/gen-ai-spans.md)
 
-#### 第 13 章：追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏
+#### 第 13 章：追踪 Agent 与 MCP 调用链：OTLP、trace context、字段映射和脱敏
 
 - [MCP 2025-11-25：Streamable HTTP 的请求、响应和版本头](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 - [OpenTelemetry v1.41.0：MCP 的字段、span 和追踪上下文](https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/mcp.md)
 - [W3C Trace Context：traceparent 的字段与隐私考虑](https://www.w3.org/TR/trace-context/)
 - [OTLP 规范：HTTP 编码、导出路径和响应](https://opentelemetry.io/docs/specs/otlp/)
 
-#### 第 14 章：一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么
+#### 第 14 章：Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么
 
 - [Temporal Event History](https://docs.temporal.io/encyclopedia/event-history)
 - [Temporal Retry Policy](https://docs.temporal.io/encyclopedia/retry-policies)

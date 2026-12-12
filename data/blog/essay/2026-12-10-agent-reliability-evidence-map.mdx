@@ -1,5 +1,5 @@
 ---
-title: '一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么'
+title: 'Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么'
 date: '2026-12-10'
 tags: ['AI Agent', '可靠性', 'Agent 评测', 'OpenTelemetry', '持久执行']
 draft: false
@@ -105,10 +105,10 @@ OpenTelemetry 的采样文档把“未采样”定义为未被处理或导出；
 
 复盘时，可以围绕四个问题核对记录：
 
-- **运行时：**原流程 ID 是什么？最后记录到哪个命令或步骤？恢复后是哪一步再执行？
-- **请求：**下游服务实际收到了几次调用？请求使用了哪个业务幂等键？
-- **业务：**权威账本现在有几条符合预期的记录？是否存在异步延迟或需要对账的状态？
-- **行为与遥测：**批准是否先于分派？Trace 是否采样、导出并正确关联？缺失记录能否由 Collector 或埋点解释？
+- **运行时：** 原流程 ID 是什么？最后记录到哪个命令或步骤？恢复后是哪一步再执行？
+- **请求：** 下游服务实际收到了几次调用？请求使用了哪个业务幂等键？
+- **业务：** 权威账本现在有几条符合预期的记录？是否存在异步延迟或需要对账的状态？
+- **行为与遥测：** 批准是否先于分派？Trace 是否采样、导出并正确关联？缺失记录能否由 Collector 或埋点解释？
 
 尽量让各类记录都能关联到稳定的业务标识，但不要混用标识的用途：运行时 ID 定位执行，业务键定位副作用，trace ID 关联一次分布式请求。业务操作重试后，可能出现多个请求或多条 trace；因此，运行时 ID、业务键和 trace ID 不能互相替代。
 
@@ -139,8 +139,8 @@ OpenTelemetry 的采样文档把“未采样”定义为未被处理或导出；
 - **10**　[Promptfoo 测 Agent 工具轨迹：从 mock provider 到 CI 失败门禁](https://apframework.com/blog/essay/2026-12-06-promptfoo-agent-trajectory-ci)
 - **11**　[Agent 回归门禁怎样才可信：确定性断言、LLM Judge 与校准](https://apframework.com/blog/essay/2026-12-07-agent-regression-gate-llm-judge-calibration)
 - **12**　[OpenTelemetry GenAI 约定是啥：span、属性、稳定性与隐私边界](https://apframework.com/blog/essay/2026-12-08-otel-genai-span-conventions)
-- **13**　[追踪一次 Agent 与 MCP 调用：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
-- **14**　一次 Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么 **（本文）**
+- **13**　[追踪 Agent 与 MCP 调用链：OTLP、trace context、字段映射和脱敏](https://apframework.com/blog/essay/2026-12-09-agent-mcp-otlp-tracing)
+- **14**　Agent 故障演练：持久执行、轨迹评测与 OTel Trace 各能证明什么 **（本文）**
 
 ## 参考资料
 
